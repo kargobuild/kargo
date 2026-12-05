@@ -363,6 +363,41 @@ kotlin = ["legacy/src/java"]
 }
 
 #[test]
+fn a_source_set_name_that_is_not_a_single_plain_segment_is_rejected() {
+    let manifest = source_sets(
+        r#"
+[source-sets."../../escapedMain"]
+kotlin = ["legacy/src/java"]
+"#,
+    );
+    let err = validation_error(&manifest);
+    assert!(
+        err.contains("becomes a directory"),
+        "the name is a directory under build/ and a marker filename under .kargo/, and a cache \
+         hit clears that directory, got: {err}"
+    );
+}
+
+#[test]
+fn two_source_sets_differing_only_in_case_are_rejected() {
+    let manifest = source_sets(
+        r#"
+[source-sets.sharedMain]
+kotlin = ["one"]
+
+[source-sets.SharedMain]
+kotlin = ["two"]
+"#,
+    );
+    let err = validation_error(&manifest);
+    assert!(
+        err.contains("differ only in case"),
+        "one directory on a case-insensitive filesystem means two units share an output, and a \
+         cache hit empties it, got: {err}"
+    );
+}
+
+#[test]
 fn a_source_set_that_depends_on_itself_is_rejected() {
     let manifest = source_sets(
         r#"

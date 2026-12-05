@@ -60,10 +60,10 @@ Output is keyed by target and profile so the two never collide:
 build/
 ├── jvm/
 │   ├── dev/
-│   │   ├── classes/                       # compiled .class files
+│   │   ├── classes/<sourceSetName>/       # compiled .class files, per source set
 │   │   └── output/my-app-0.1.0.jar
 │   └── release/
-│       ├── classes/
+│       ├── classes/<sourceSetName>/
 │       └── output/my-app-0.1.0.jar
 └── ios-arm64/
     └── dev/

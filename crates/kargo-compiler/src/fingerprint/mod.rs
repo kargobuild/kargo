@@ -89,7 +89,7 @@ pub fn settings_hash(unit: &CompilationUnit, kotlin_version: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Hash of the resource files that go into a unit's jar beside its classes.
+/// Hash of the resource files that go into a jar beside the classes.
 ///
 /// Deliberately not part of [`compute`]: nothing under a resource directory
 /// reaches the compiler, so folding resources into the compile fingerprint
@@ -97,12 +97,13 @@ pub fn settings_hash(unit: &CompilationUnit, kotlin_version: &str) -> String {
 /// Packaging compares this on its own, which is what lets a resource-only
 /// change rebuild the jar without invoking the compiler at all.
 ///
-/// The roots are hashed by content and in sorted order, because what ends up
+/// The roots are every source set's, because one jar is packaged from all of
+/// them. They are hashed by content and in sorted order, because what ends up
 /// in the jar is their contents merged into one staged directory — which root
 /// a file came from, and in what order they were discovered, does not show up
 /// there.
-pub fn resources_hash(unit: &CompilationUnit) -> String {
-    let mut digests: Vec<String> = unit.resource_dirs.iter().map(|dir| digest::tree(dir)).collect();
+pub fn resources_hash(roots: &[PathBuf]) -> String {
+    let mut digests: Vec<String> = roots.iter().map(|dir| digest::tree(dir)).collect();
     digests.sort();
 
     let mut hasher = Sha256::new();

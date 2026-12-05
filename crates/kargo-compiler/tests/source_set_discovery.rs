@@ -375,3 +375,110 @@ fn the_maven_layout_set_is_the_whole_chain() {
         "a single-target project has no hierarchy to walk"
     );
 }
+
+#[test]
+fn each_source_set_carries_its_own_files() {
+    let (tmp, manifest) = kmp_project(&["jvm"], &["jvmMain", "jvmTest"]);
+    std::fs::write(tmp.path().join("src/commonMain/kotlin/Shared.kt"), "fun shared() {}").unwrap();
+    std::fs::write(tmp.path().join("src/jvmMain/kotlin/Jvm.kt"), "fun jvm() {}").unwrap();
+    std::fs::write(tmp.path().join("src/jvmTest/kotlin/JvmTest.kt"), "fun test() {}").unwrap();
+
+    let result = discover(tmp.path(), &manifest);
+    let main = result.main_files(kargo_core::target::KotlinTarget::Jvm);
+    let test = result.test_files(kargo_core::target::KotlinTarget::Jvm);
+
+    assert_eq!(
+        main.iter().map(|set| set.set.as_str()).collect::<Vec<_>>(),
+        vec!["commonMain", "jvmMain"],
+        "one unit is described per set, so the files have to arrive separated by set"
+    );
+    assert_eq!(
+        main[1]
+            .kotlin
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect::<Vec<_>>(),
+        vec!["Jvm.kt".to_string()],
+        "commonMain's file belongs to commonMain's unit, not to jvmMain's: {:?}",
+        main[1].kotlin
+    );
+    assert_eq!(
+        test.iter()
+            .filter(|set| !set.kotlin.is_empty())
+            .map(|set| set.set.as_str())
+            .collect::<Vec<_>>(),
+        vec!["jvmTest"],
+        "`commonTest` is in every chain whether or not its directory is, and a set holding \
+         nothing is not a unit"
+    );
+}
+
+#[test]
+fn a_test_set_reaches_only_the_main_sets_below_its_own() {
+    let (tmp, manifest) = kmp_project(&["jvm", "linux-x64"], &["jvmMain", "jvmTest", "linuxX64Main"]);
+
+    let result = discover(tmp.path(), &manifest);
+
+    assert_eq!(
+        chain_names(result.main_ancestors_of("jvmTest", kargo_core::target::KotlinTarget::Jvm)),
+        vec!["commonMain", "jvmMain"],
+        "a test compiles against its own main set and everything above it"
+    );
+    assert!(
+        result
+            .main_ancestors_of("jvmTest", kargo_core::target::KotlinTarget::Jvm)
+            .iter()
+            .all(|set| set.name != "linuxX64Main"),
+        "another platform's output on the classpath would put its sources in this test's \
+         fingerprint"
+    );
+}
+
+/// The shape `tests/projects/kmp-sample` is built on: a declared set whose
+/// sources sit outside `src/`, grouped onto `jvm`, so the target's own set
+/// hangs off it and the chain is three deep.
+#[test]
+fn a_declared_grouping_puts_itself_between_common_and_the_targets_own_set() {
+    let (tmp, _) = kmp_project(&["jvm"], &["jvmMain", "jvmTest"]);
+    std::fs::create_dir_all(tmp.path().join("legacy/src/kotlin")).unwrap();
+    let manifest = manifest_with(
+        &["jvm"],
+        "[source-sets.legacyMain]\n\
+         kotlin = [\"legacy/src/kotlin\"]\n\
+         depends-on = [\"commonMain\"]\n\
+         targets = [\"jvm\"]\n",
+    );
+
+    let result = discover(tmp.path(), &manifest);
+
+    assert_eq!(
+        chain_names(result.main_chain(kargo_core::target::KotlinTarget::Jvm)),
+        vec!["commonMain", "legacyMain", "jvmMain"],
+        "a grouping the hierarchy has no place for still has to compile before the set it covers"
+    );
+    assert_eq!(
+        result.main_files(kargo_core::target::KotlinTarget::Jvm)[1].kotlin.len(),
+        0,
+        "the declared root is empty here; what matters is that it replaced src/legacyMain"
+    );
+    assert_eq!(
+        chain_names(result.main_ancestors_of("jvmTest", kargo_core::target::KotlinTarget::Jvm)),
+        vec!["commonMain", "legacyMain", "jvmMain"],
+        "a test compiles against every main set its own set sits under"
+    );
+}
+
+#[test]
+fn a_test_set_the_project_does_not_have_reaches_no_main_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("src/main/kotlin")).unwrap();
+
+    let result = discover(tmp.path(), &minimal_manifest(&["jvm"]));
+
+    assert!(
+        result
+            .main_ancestors_of("jvmTest", kargo_core::target::KotlinTarget::Jvm)
+            .is_empty(),
+        "an unknown name must reach nothing rather than every main set there is"
+    );
+}

@@ -26,7 +26,13 @@ use support::{
 /// Every sample under `tests/projects/`. The lockfile check covers all of
 /// them; the build checks pick the ones that are not already built by
 /// `e2e_annotation_processing`.
-const SAMPLES: [&str; 4] = ["jvm-sample", "ksp-sample", "kapt-sample", "mixed-ap-sample"];
+const SAMPLES: [&str; 5] = [
+    "jvm-sample",
+    "kmp-sample",
+    "ksp-sample",
+    "kapt-sample",
+    "mixed-ap-sample",
+];
 
 /// The ports the sample service is told to bind, one per test so a session
 /// that outlives its test cannot be mistaken for the next one's. Named because
@@ -84,6 +90,143 @@ fn jvm_sample_builds_runs_and_tests() {
         "the sample's three tests did not all run:\n{output}"
     );
     assert!(output.contains("0 tests failed"), "a sample test failed:\n{output}");
+}
+
+#[test]
+fn kmp_sample_compiles_one_unit_per_source_set() {
+    require_e2e!("kmp_sample_compiles_one_unit_per_source_set");
+    let project = copy_sample("kmp-sample");
+    let dir = project.path();
+
+    let build = kargo_ok(dir, &["build"]);
+    let classes = variant_dir(dir, "dev").join("classes");
+    for (set, class) in [
+        ("commonMain", "GreetingKt.class"),
+        ("legacyMain", "LegacyKt.class"),
+        ("jvmMain", "MainKt.class"),
+    ] {
+        let compiled = classes.join(set).join("com").join("example").join(class);
+        assert!(
+            compiled.is_file(),
+            "{set} did not compile to its own directory; {} is missing:\n{}",
+            compiled.display(),
+            build.combined()
+        );
+    }
+
+    // `salutation()` is `internal` in commonMain and called from both the sets
+    // below it, and `relocated()` is `internal` in legacyMain and called from
+    // jvmMain. Separate compiler invocations hide those without
+    // `-Xfriend-paths`, and they would disagree about the mangled names if the
+    // units did not share a module name, so running the program proves both.
+    let run = kargo_ok(dir, &["run"]);
+    for line in [
+        "Hello, kmp-sample!",
+        "Hello from JVM",
+        "Hello from a declared source root",
+    ] {
+        assert!(
+            run.stdout.contains(line),
+            "the program did not print {line:?}; every source set in the chain has to reach it:\n{}",
+            run.stdout
+        );
+    }
+
+    let test = kargo_ok(dir, &["test"]);
+    let output = test.combined();
+    assert!(
+        output.contains("5 tests successful"),
+        "the tests from both test source sets did not all run:\n{output}"
+    );
+    assert!(output.contains("0 tests failed"), "a sample test failed:\n{output}");
+}
+
+#[test]
+fn the_kmp_samples_jar_holds_every_unit_and_the_staged_resources() {
+    require_e2e!("the_kmp_samples_jar_holds_every_unit_and_the_staged_resources");
+    let project = copy_sample("kmp-sample");
+    let dir = project.path();
+
+    kargo_ok(dir, &["build"]);
+
+    // One jar, out of three units that each wrote to their own directory.
+    let jar = variant_dir(dir, "dev").join("output").join("kmp-sample-0.1.0.jar");
+    let entries = jar_entries(&jar);
+    for expected in [
+        "com/example/GreetingKt.class",
+        "com/example/LegacyKt.class",
+        "com/example/MainKt.class",
+        "application.properties",
+        "common.properties",
+        "jvm.properties",
+    ] {
+        assert!(
+            entries.iter().any(|e| e == expected),
+            "jar is missing {expected}, has: {entries:?}"
+        );
+    }
+
+    // Both sets stage a file of this name, so the more specific one replaces
+    // the other -- a collision is resolved per file, not per key.
+    let staged = jar_entry_text(&jar, "application.properties");
+    assert!(
+        staged.contains("owner=jvmMain"),
+        "the more specific source set has to win a name collision:\n{staged}"
+    );
+    assert!(
+        jar_entry_text(&jar, "common.properties").contains("owner=commonMain"),
+        "a file only the shared set owns still belongs in the jar, or staging is a replacement \
+         rather than a merge"
+    );
+}
+
+#[test]
+fn editing_one_source_set_leaves_the_others_cache_entry_alone() {
+    require_e2e!("editing_one_source_set_leaves_the_others_cache_entry_alone");
+    let project = copy_sample("kmp-sample");
+    let dir = project.path();
+
+    kargo_ok(dir, &["build"]);
+    let again = kargo_ok(dir, &["build", "-v"]);
+    for set in ["commonMain", "legacyMain", "jvmMain"] {
+        assert!(
+            again.combined().contains(&format!("{set}: up-to-date")),
+            "a second build of an unchanged project recompiled {set}:\n{}",
+            again.combined()
+        );
+    }
+
+    // Only the leaf moves. The point of a unit per source set is that the ones
+    // above it stay current, which a flattened unit could not express.
+    let main = dir
+        .join("src")
+        .join("jvmMain")
+        .join("kotlin")
+        .join("com")
+        .join("example")
+        .join("Main.kt");
+    write(&main, &read(&main).replace("from JVM", "from the JVM"));
+
+    let after_edit = kargo_ok(dir, &["build", "-v"]);
+    for untouched in ["commonMain", "legacyMain"] {
+        assert!(
+            after_edit.combined().contains(&format!("{untouched}: up-to-date")),
+            "editing jvmMain invalidated {untouched}'s cache entry:\n{}",
+            after_edit.combined()
+        );
+    }
+    assert!(
+        !after_edit.combined().contains("jvmMain: up-to-date"),
+        "the edited source set was served from the build cache:\n{}",
+        after_edit.combined()
+    );
+
+    let run = kargo_ok(dir, &["run"]);
+    assert!(
+        run.stdout.contains("Hello from the JVM"),
+        "the rebuilt program still prints the old line:\n{}",
+        run.stdout
+    );
 }
 
 #[test]
@@ -210,6 +353,7 @@ fn ksp_sample_builds_runs_and_tests_against_the_generated_module() {
     let compiled_generated: Vec<_> = walk(
         &variant_dir(dir, "dev")
             .join("classes")
+            .join("main")
             .join("org")
             .join("koin")
             .join("ksp")

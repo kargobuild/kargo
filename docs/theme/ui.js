@@ -35,8 +35,9 @@
         "🟢": { cls: "is-done", label: "Done" },
         "🟡": { cls: "is-partial", label: "Partial" },
         "⚪": { cls: "is-planned", label: "Planned" },
+        "🔴": { cls: "is-blocked", label: "Blocked" },
     };
-    var EMOJI_RE = /(🟢|🟡|⚪)/g;
+    var EMOJI_RE = /(🟢|🟡|⚪|🔴)/g;
 
     function readStore() {
         try {

@@ -5,7 +5,8 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
-use kargo_compiler::kotlinc::build_args;
+use kargo_compiler::kotlinc::{build_args, friend_paths};
+use kargo_core::target::KotlinTarget;
 use support::unit;
 
 /// The value following `flag` in the argument list, if present.
@@ -143,9 +144,12 @@ fn build_args_on_a_unit_with_nothing_set_is_just_the_required_args() {
             "/out".to_string(),
             "-jvm-target".to_string(),
             "17".to_string(),
+            "-module-name".to_string(),
+            "main".to_string(),
             "-no-reflect".to_string(),
         ],
-        "the bytecode level comes off the unit, which is the copy the fingerprint hashes"
+        "the bytecode level and the module name both come off the unit, which is the copy the \
+         fingerprint hashes"
     );
 }
 
@@ -172,5 +176,54 @@ fn build_args_still_lets_the_compiler_find_its_own_stdlib() {
         !args.contains(&"-no-stdlib".to_string()),
         "the stdlib is on the runtime classpath, so refusing it here would only mean a build \
          that depends on `assemble_unit` having found the jar: {args:?}"
+    );
+}
+
+#[test]
+fn build_args_name_the_module_after_the_unit() {
+    let u = unit("commonMain", PathBuf::from("/out"));
+
+    let args = build_args(&u, &[], Path::new("/out"));
+
+    assert_eq!(
+        value_after(&args, "-module-name").as_deref(),
+        Some("commonMain"),
+        "every unit would otherwise write META-INF/main.kotlin_module, and `jar` refuses an \
+         archive holding two entries of one name: {args:?}"
+    );
+}
+
+#[test]
+fn friend_paths_name_every_output_whose_internals_are_visible() {
+    let common = PathBuf::from("classes").join("commonMain");
+    let legacy = PathBuf::from("classes").join("legacyMain");
+
+    let arg = friend_paths(KotlinTarget::Jvm, &[common.clone(), legacy.clone()])
+        .expect("a JVM unit compiled against two outputs is a friend of both");
+
+    assert_eq!(
+        arg,
+        format!("-Xfriend-paths={},{}", common.display(), legacy.display()),
+        "`internal` is scoped to a module, so a set the unit inherits from has to be named here \
+         or its declarations are invisible"
+    );
+}
+
+#[test]
+fn a_unit_with_nothing_to_be_friends_with_gets_no_flag() {
+    assert!(
+        friend_paths(KotlinTarget::Jvm, &[]).is_none(),
+        "the topmost unit compiles against none of its own project's output"
+    );
+}
+
+#[test]
+fn a_native_unit_is_given_no_friend_paths() {
+    let outputs = vec![PathBuf::from("classes").join("commonMain")];
+
+    assert!(
+        friend_paths(KotlinTarget::LinuxX64, &outputs).is_none(),
+        "kotlinc-native does not take the flag, and a build must not fail on an argument its \
+         compiler cannot parse"
     );
 }

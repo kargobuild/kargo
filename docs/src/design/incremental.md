@@ -1,6 +1,6 @@
 # Incremental Compilation
 
-> **Status:** 🟢 Skipping whole units, the local build cache, and recompiling only what changed inside a unit all work. ⚪ Nothing is compiled in parallel: every main source set is flattened into one unit, and that unit compiles on one thread.
+> **Status:** 🟢 Skipping whole units, the local build cache, and recompiling only what changed inside a unit all work. One unit is compiled per source set, each with its own fingerprint and cache entry. ⚪ Nothing is compiled in parallel: the units compile in chain order on one thread.
 
 Why a second `kargo build` finishes in milliseconds.
 
@@ -46,13 +46,13 @@ graph LR
     COMMON --> COMMONTEST["commonTest"]
 ```
 
-> ⚪ The graph is the model, not the implementation. Every main source set is
-> flattened into one `main` unit, so there is nothing yet for a graph to order
-> or for a scheduler to overlap.
+A change to `commonMain` invalidates everything downstream, while a change to
+`jvmMain` invalidates only `jvmMain` and `jvmTest`.
 
-Two consequences, once it is in place: units with no path between them compile in
-parallel, up to `KARGO_JOBS`; and a change to `commonMain` invalidates everything
-downstream, while a change to `jvmMain` invalidates only `jvmMain` and `jvmTest`.
+> ⚪ Units compile one after another. The edges hold — a change to
+> `commonMain` recompiles what sits under it — but two units with no path
+> between them still wait for each other instead of compiling in parallel up
+> to `KARGO_JOBS`.
 
 That asymmetry is worth knowing when a build feels slower than it should. Code
 that changes often sits better in a platform source set than in `commonMain`.

@@ -3,11 +3,11 @@
 //! Runs the compiler in check-only mode to validate sources and report
 //! diagnostics without writing .class files to the build directory.
 //!
-//! The unit it checks is the build's: [`ops_build::prepare`] generates
+//! The sources it checks are the build's: [`ops_build::prepare`] generates
 //! `BuildConfig.kt` and runs the annotation processors first, and
-//! [`ops_build::assemble_unit`] describes what the compiler is handed. A check
-//! that assembled its own reported unresolved references to code the build
-//! compiles.
+//! [`ops_build::assemble_flat_unit`] describes what the compiler is handed. A
+//! check that assembled its own reported unresolved references to code the
+//! build compiles.
 //!
 //! It is also gated: [`Gate`] keeps a fingerprint of the unit it last checked
 //! successfully, under its own key so the build's marker and this one cannot
@@ -147,19 +147,16 @@ pub async fn check(project_dir: &Path, verbose: bool) -> miette::Result<()> {
         ..BuildOptions::default()
     };
     let prepared = ops_build::prepare(&ctx, &opts).await?;
-    if prepared.main_sources.is_empty() {
+    if !prepared.has_sources() {
         ui::status_warn("Warning", "no Kotlin source files to check");
         return Ok(());
     }
 
     let phase = prepared.phase(&ctx, &opts);
-    let unit = CompilationUnit {
-        name: CHECK_UNIT.into(),
-        // The build's `output_dir` travels with the unit and is never written:
-        // `check_only` compiles into a temporary directory it discards, which
-        // is what makes this a check rather than a build.
-        ..ops_build::assemble_unit(phase)
-    };
+    // The `output_dir` the unit carries is never written: `check_only`
+    // compiles into a temporary directory it discards, which is what makes
+    // this a check rather than a build.
+    let unit = ops_build::assemble_flat_unit(phase, CHECK_UNIT);
 
     run_gated(phase, &unit, start)
 }

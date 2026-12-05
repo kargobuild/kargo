@@ -61,6 +61,7 @@ impl Manifest {
             reject_unplaceable_name(name)?;
             reject_unknown_targets(name, declared)?;
         }
+        reject_names_differing_only_in_case(&self.source_sets)?;
         match find_cycle(&self.source_sets) {
             Some(cycle) => Err(invalid(format!(
                 "source set cycle in [source-sets]: {}",
@@ -98,6 +99,34 @@ fn reject_unplaceable_name(name: &str) -> miette::Result<()> {
             "[source-sets.{name}] is not a source set name (expected 'main', 'test', or a name \
              ending in 'Main' or 'Test')"
         )));
+    }
+    // The name is a directory under `build/` and a marker filename under
+    // `.kargo/`, and a build cache hit clears that directory, so a name
+    // carrying a separator or a parent component would have Kargo writing to
+    // and emptying a path of the manifest's choosing.
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(invalid(format!(
+            "[source-sets.{name}] is not a usable name: it becomes a directory, so only \
+             letters, digits, '_' and '-' are allowed"
+        )));
+    }
+    Ok(())
+}
+
+// Each name becomes a directory under `build/`, and two that differ only in
+// case are one directory on Windows and macOS: the units would share an
+// output, and a build cache hit empties it before restoring into it. Rejected
+// on every platform, so a manifest cannot build on Linux and destroy output
+// elsewhere.
+fn reject_names_differing_only_in_case(declared: &BTreeMap<String, Override>) -> miette::Result<()> {
+    let mut folded: BTreeMap<String, &str> = BTreeMap::new();
+    for name in declared.keys() {
+        if let Some(first) = folded.insert(name.to_lowercase(), name) {
+            return Err(invalid(format!(
+                "[source-sets.{first}] and [source-sets.{name}] differ only in case, and each \
+                 becomes a directory under build/"
+            )));
+        }
     }
     Ok(())
 }

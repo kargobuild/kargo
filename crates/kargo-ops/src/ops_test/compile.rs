@@ -1,8 +1,12 @@
-//! Compiling the test source set against the main output.
+//! Compiling the test source sets against the main output.
 //!
-//! The test unit's classpath is the main classes plus the test-scope jars plus
-//! the kotlin-test runtime, which is why it is assembled here rather than
-//! reused from the build.
+//! One unit per test source set, as on the main side and for the same reason:
+//! the unit name keys the fingerprint and the cache entry, so `commonTest` and
+//! `jvmTest` sharing one would recompile both when either changed.
+//!
+//! A test unit's classpath is the main classes it is allowed to see plus the
+//! test-scope jars plus the kotlin-test runtime, which is why it is assembled
+//! here rather than reused from the build.
 
 use std::path::PathBuf;
 
@@ -10,6 +14,7 @@ use kargo_compiler::dispatch;
 use kargo_compiler::env::BuildEnv;
 use kargo_compiler::fingerprint;
 use kargo_compiler::incremental::{self, Decision};
+use kargo_compiler::source_set_discovery::Files;
 use kargo_compiler::unit::{CompilationUnit, DiagnosticSeverity};
 use kargo_util::errors::KargoError;
 use kargo_util::ui;
@@ -19,10 +24,11 @@ use super::Session;
 // These ship beside the stdlib rather than being resolved as dependencies.
 const KOTLIN_TEST_JARS: [&str; 3] = ["kotlin-test.jar", "kotlin-test-junit5.jar", "kotlin-test-junit.jar"];
 
-/// Every jar the test code compiles and runs against, in classpath order.
-pub(super) fn test_runtime_jars(session: &Session<'_>) -> Vec<PathBuf> {
+/// Every jar the test code compiles and runs against, in classpath order,
+/// behind the compiled output `compiles_against` names.
+pub(super) fn test_runtime_jars(session: &Session<'_>, compiles_against: &[PathBuf]) -> Vec<PathBuf> {
     let build = session.build;
-    let mut jars = vec![build.classes_dir.clone()];
+    let mut jars = compiles_against.to_vec();
 
     let generated = build.build_dir.join("generated");
     for subdir in &["ksp/classes", "kapt/classes"] {
@@ -51,8 +57,12 @@ pub(super) fn test_runtime_jars(session: &Session<'_>) -> Vec<PathBuf> {
     jars
 }
 
-/// Describe the test compilation unit.
-pub(super) fn assemble_unit(session: &Session<'_>, sources: Vec<PathBuf>) -> CompilationUnit {
+/// Describe one unit per test source set that holds sources, in compile order.
+///
+/// Each compiles against the main sets its own `depends_on` reaches, and
+/// against the test sets above it — not against every main set there is, which
+/// would put one platform's sources in another platform's fingerprint.
+pub(super) fn assemble_units(session: &Session<'_>, sets: Vec<Files>) -> miette::Result<Vec<CompilationUnit>> {
     let build = session.build;
     let profile = build
         .manifest
@@ -64,27 +74,62 @@ pub(super) fn assemble_unit(session: &Session<'_>, sources: Vec<PathBuf>) -> Com
     let mut compiler_args = profile.compiler_args.clone();
     crate::ops_build::detect_compiler_plugins(&build.lockfile, &build.preflight.toolchain.home, &mut compiler_args);
 
-    CompilationUnit {
-        name: "test".into(),
-        target: build.target,
-        sources,
-        resource_dirs: build
-            .discovered
-            .test_chain(build.target)
-            .into_iter()
-            .flat_map(|ss| ss.resource_dirs.clone())
-            .collect(),
-        classpath: test_runtime_jars(session),
-        output_dir: session.test_classes_dir.clone(),
-        java_target: build.preflight.java_target.clone(),
-        compiler_args,
-        is_test: true,
-        generated_sources: vec![],
-        processor_jars: vec![],
+    let mut units: Vec<CompilationUnit> = Vec::new();
+    for set in sets.into_iter().filter(|set| !set.kotlin.is_empty()) {
+        let mut compiles_against = test_output(session, &set.set, &units);
+        compiles_against.extend(main_output(session, &set.set));
+
+        // A test sees `internal` in the main code it covers, and in the test
+        // sets above it.
+        let mut args = compiler_args.clone();
+        args.extend(kargo_compiler::kotlinc::friend_paths(build.target, &compiles_against));
+
+        units.push(CompilationUnit {
+            name: set.set.clone(),
+            target: build.target,
+            sources: set.kotlin,
+            resource_dirs: set.resources,
+            classpath: test_runtime_jars(session, &compiles_against),
+            output_dir: session.test_classes_dir.join(&set.set),
+            java_target: build.preflight.java_target.clone(),
+            compiler_args: args,
+            is_test: true,
+            generated_sources: vec![],
+            processor_jars: vec![],
+        });
     }
+
+    kargo_compiler::unit::reject_colliding_outputs(&units)?;
+    Ok(units)
 }
 
-/// Bring the test classes up to date, unless the fingerprint says they are.
+// The main units this test set is allowed to see, by the name the build gave
+// each one. A main set the build did not compile -- one with no sources -- has
+// no output directory to name.
+fn main_output(session: &Session<'_>, test_set: &str) -> Vec<PathBuf> {
+    let build = session.build;
+    let allowed = build.discovered.main_ancestors_of(test_set, build.target);
+    outputs_of(&allowed, &build.main_units)
+}
+
+// The test units above this one, which is not the same as every unit compiled
+// before it: two test sets can sit beside each other in a target's chain.
+fn test_output(session: &Session<'_>, test_set: &str, built: &[CompilationUnit]) -> Vec<PathBuf> {
+    let build = session.build;
+    let allowed = build.discovered.test_ancestors_of(test_set, build.target);
+    outputs_of(&allowed, built)
+}
+
+fn outputs_of(allowed: &[&kargo_core::source_set::SourceSet], units: &[CompilationUnit]) -> Vec<PathBuf> {
+    units
+        .iter()
+        .filter(|unit| allowed.iter().any(|set| set.name == unit.name))
+        .map(|unit| unit.output_dir.clone())
+        .collect()
+}
+
+/// Bring one test unit's classes up to date, unless the fingerprint says they
+/// are.
 pub(super) fn compile_if_stale(session: &Session<'_>, unit: &CompilationUnit) -> miette::Result<()> {
     let build = session.build;
     let kotlin_version = build.preflight.toolchain.version.to_string();
@@ -92,21 +137,21 @@ pub(super) fn compile_if_stale(session: &Session<'_>, unit: &CompilationUnit) ->
 
     let stale = match incremental::check(unit, &fp_dir, &kotlin_version) {
         Decision::UpToDate => {
-            ui::detail("test: up-to-date (skipped)");
+            ui::detail(&format!("{}: up-to-date (skipped)", unit.name));
             return Ok(());
         }
         Decision::NeedsRebuild(stale) => stale,
     };
 
     let build_cache = crate::build_cache(&session.config);
-    if build_cache.restore(&stale.fingerprint, &session.test_classes_dir)? {
-        ui::detail("test: restored from cache");
-        return incremental::mark_complete(&fp_dir, "test", &stale);
+    if build_cache.restore(&stale.fingerprint, &unit.output_dir)? {
+        ui::detail(&format!("{}: restored from cache", unit.name));
+        return incremental::mark_complete(&fp_dir, &unit.name, &stale);
     }
 
     invoke_compiler(session, unit, &stale.sources)?;
-    let _ = build_cache.put(&stale.fingerprint, &session.test_classes_dir);
-    incremental::mark_complete(&fp_dir, "test", &stale)?;
+    let _ = build_cache.put(&stale.fingerprint, &unit.output_dir);
+    incremental::mark_complete(&fp_dir, &unit.name, &stale)?;
     Ok(())
 }
 
@@ -153,6 +198,23 @@ fn invoke_compiler(session: &Session<'_>, unit: &CompilationUnit, sources: &[Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ops_test::tests::fixture::{build_result, session};
+
+    /// [`assemble_units`] for a project whose source set names cannot
+    /// collide, which is every project in these tests.
+    fn assemble_units_ok(session: &Session<'_>, sets: Vec<Files>) -> Vec<CompilationUnit> {
+        assemble_units(session, sets).expect("no two source sets collide")
+    }
+
+    /// One test source set holding `sources`, as `test_files` would have
+    /// collected it.
+    fn set(name: &str, sources: Vec<PathBuf>) -> Files {
+        Files {
+            set: name.to_string(),
+            kotlin: sources,
+            resources: vec![],
+        }
+    }
 
     #[test]
     fn the_unit_carries_the_profiles_compiler_arguments() {
@@ -165,12 +227,92 @@ mod tests {
         .expect("the fixture parses");
         let session = session(tmp.path(), &build);
 
-        let unit = assemble_unit(&session, vec![]);
+        let units = assemble_units_ok(&session, vec![set("test", vec![tmp.path().join("AppTest.kt")])]);
 
         assert!(
-            unit.compiler_args.contains(&"-Xcontext-receivers".to_string()),
+            units[0].compiler_args.contains(&"-Xcontext-receivers".to_string()),
             "a compiler flag the profile asks for applies to the tests too, got: {:?}",
-            unit.compiler_args
+            units[0].compiler_args
+        );
+    }
+
+    #[test]
+    fn the_unit_is_named_for_its_source_set_and_writes_beside_the_others() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let build = build_result(tmp.path(), vec![]);
+        let session = session(tmp.path(), &build);
+        let source = tmp.path().join("AppTest.kt");
+
+        let units = assemble_units_ok(&session, vec![set("test", vec![source.clone()])]);
+
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].name, "test");
+        assert!(units[0].is_test, "the compiler treats a test unit differently");
+        assert_eq!(units[0].output_dir, session.test_classes_dir.join("test"));
+        assert_eq!(units[0].sources, vec![source]);
+    }
+
+    #[test]
+    fn a_test_source_set_with_no_sources_is_not_a_unit() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let build = build_result(tmp.path(), vec![]);
+        let session = session(tmp.path(), &build);
+
+        assert!(
+            assemble_units_ok(&session, vec![set("commonTest", vec![])]).is_empty(),
+            "an empty set would be a compiler invocation with no files and an output \
+             directory to explain"
+        );
+    }
+
+    #[test]
+    fn a_test_unit_compiles_against_the_test_sets_above_it() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let mut build = build_result(tmp.path(), vec![]);
+        // Which test sets sit above which is what decides this, rather than
+        // the order they happen to arrive in.
+        let src = tmp.path().join("src");
+        build.discovered.test_sources = vec![
+            kargo_core::source_set::SourceSet::new("commonTest", src.clone()),
+            kargo_core::source_set::SourceSet::new("jvmTest", src).with_depends_on("commonTest"),
+        ];
+        let session = session(tmp.path(), &build);
+
+        let units = assemble_units_ok(
+            &session,
+            vec![
+                set("commonTest", vec![tmp.path().join("SharedTest.kt")]),
+                set("jvmTest", vec![tmp.path().join("JvmTest.kt")]),
+            ],
+        );
+
+        assert_eq!(
+            units[1].classpath.first(),
+            Some(&session.test_classes_dir.join("commonTest")),
+            "a shared test helper lives in commonTest, and jvmTest cannot see it otherwise: {:?}",
+            units[1].classpath
+        );
+    }
+
+    #[test]
+    fn a_test_unit_compiles_against_only_the_main_sets_it_depends_on() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let build = build_result(tmp.path(), vec![]);
+        let session = session(tmp.path(), &build);
+
+        let allowed = main_output(&session, "test");
+        let unrelated = main_output(&session, "jvmTest");
+
+        assert_eq!(
+            allowed,
+            build.class_dirs(),
+            "`test` depends on `main` in the Maven layout, so main's classes are what it \
+             compiles against"
+        );
+        assert!(
+            unrelated.is_empty(),
+            "a set this project does not have reaches no main output, rather than every one \
+             of them: {unrelated:?}"
         );
     }
 
@@ -179,20 +321,21 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
-        let unit = assemble_unit(&session, vec![]);
+        let units = assemble_units_ok(&session, vec![set("test", vec![tmp.path().join("AppTest.kt")])]);
+        let unit = &units[0];
 
         let fp_dir = kargo_compiler::fingerprint::storage_dir(tmp.path(), "jvm", "dev");
         let kotlin_version = build.preflight.toolchain.version.to_string();
-        std::fs::create_dir_all(&session.test_classes_dir).expect("the temp dir is writable");
-        std::fs::write(session.test_classes_dir.join("Marker.class"), "").expect("the temp dir is writable");
-        let decision = kargo_compiler::incremental::check(&unit, &fp_dir, &kotlin_version);
+        std::fs::create_dir_all(&unit.output_dir).expect("the temp dir is writable");
+        std::fs::write(unit.output_dir.join("Marker.class"), "").expect("the temp dir is writable");
+        let decision = kargo_compiler::incremental::check(unit, &fp_dir, &kotlin_version);
         if let kargo_compiler::incremental::Decision::NeedsRebuild(stale) = decision {
             kargo_compiler::incremental::mark_complete(&fp_dir, "test", &stale)
                 .expect("the fingerprint directory is writable");
         }
 
         // No compiler exists under the temp dir, so reaching one would fail.
-        compile_if_stale(&session, &unit).expect("an up-to-date unit is not recompiled");
+        compile_if_stale(&session, unit).expect("an up-to-date unit is not recompiled");
     }
 
     #[test]
@@ -200,16 +343,18 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
-        let unit = assemble_unit(&session, vec![]);
+        let units = assemble_units_ok(&session, vec![set("test", vec![tmp.path().join("AppTest.kt")])]);
+        let unit = &units[0];
         let fp_dir = kargo_compiler::fingerprint::storage_dir(tmp.path(), "jvm", "dev");
         let kotlin_version = build.preflight.toolchain.version.to_string();
 
-        let main_class = build.classes_dir.join("GreeterKt.class");
-        std::fs::create_dir_all(&build.classes_dir).expect("the temp dir is writable");
+        let main_classes = build.class_dirs().remove(0);
+        let main_class = main_classes.join("GreeterKt.class");
+        std::fs::create_dir_all(&main_classes).expect("the temp dir is writable");
         std::fs::write(&main_class, "greet(String)").expect("the temp dir is writable");
-        std::fs::create_dir_all(&session.test_classes_dir).expect("the temp dir is writable");
-        std::fs::write(session.test_classes_dir.join("GreeterTest.class"), "").expect("the temp dir is writable");
-        let decision = kargo_compiler::incremental::check(&unit, &fp_dir, &kotlin_version);
+        std::fs::create_dir_all(&unit.output_dir).expect("the temp dir is writable");
+        std::fs::write(unit.output_dir.join("GreeterTest.class"), "").expect("the temp dir is writable");
+        let decision = kargo_compiler::incremental::check(unit, &fp_dir, &kotlin_version);
         let kargo_compiler::incremental::Decision::NeedsRebuild(stale) = decision else {
             panic!("a unit with no markers yet has to be built");
         };
@@ -222,14 +367,13 @@ mod tests {
 
         assert!(
             matches!(
-                kargo_compiler::incremental::check(&unit, &fp_dir, &kotlin_version),
+                kargo_compiler::incremental::check(unit, &fp_dir, &kotlin_version),
                 kargo_compiler::incremental::Decision::NeedsRebuild(_)
             ),
             "the test classes are compiled against main's output, so a changed main has to \
              recompile them rather than run them against it"
         );
     }
-    use crate::ops_test::tests::fixture::{build_result, session};
 
     #[test]
     fn the_test_classpath_starts_at_the_main_classes() {
@@ -237,11 +381,11 @@ mod tests {
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
 
-        let jars = test_runtime_jars(&session);
+        let jars = test_runtime_jars(&session, &build.class_dirs());
 
         assert_eq!(
             jars.first(),
-            Some(&build.classes_dir),
+            build.class_dirs().first(),
             "test code is compiled against the main output, so it comes first"
         );
     }
@@ -254,7 +398,7 @@ mod tests {
         let session = session(tmp.path(), &build);
 
         assert!(
-            test_runtime_jars(&session).contains(&junit),
+            test_runtime_jars(&session, &[]).contains(&junit),
             "a test-scope dependency has to reach the test compile"
         );
     }
@@ -268,7 +412,7 @@ mod tests {
         std::fs::create_dir_all(&generated).expect("the temp dir is writable");
 
         assert!(
-            test_runtime_jars(&session).contains(&generated),
+            test_runtime_jars(&session, &[]).contains(&generated),
             "a test referring to generated code cannot compile without it"
         );
     }
@@ -282,22 +426,8 @@ mod tests {
         session.junit_standalone = Some(launcher.clone());
 
         assert!(
-            test_runtime_jars(&session).contains(&launcher),
+            test_runtime_jars(&session, &[]).contains(&launcher),
             "the annotations the launcher provides have to be on the compile path too"
         );
-    }
-
-    #[test]
-    fn the_unit_is_marked_as_a_test_unit_and_writes_to_the_test_classes() {
-        let tmp = tempfile::tempdir().expect("a temp dir is available");
-        let build = build_result(tmp.path(), vec![]);
-        let session = session(tmp.path(), &build);
-        let source = tmp.path().join("AppTest.kt");
-
-        let unit = assemble_unit(&session, vec![source.clone()]);
-
-        assert!(unit.is_test, "the compiler treats a test unit differently");
-        assert_eq!(unit.output_dir, session.test_classes_dir);
-        assert_eq!(unit.sources, vec![source]);
     }
 }

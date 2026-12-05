@@ -9,6 +9,7 @@ When a page and your terminal disagree, this table is right.
 | 🟢 **Implemented** | Works today. Behaves as documented, bugs aside. |
 | 🟡 **Partial** | Partly working. The notes say which part. |
 | ⚪ **Planned** | Specified and designed, not yet built. Commands exit with "not yet implemented". |
+| 🔴 **Blocked** | Specified, and a build that uses it fails. The notes say what blocks it. |
 
 Last reviewed against the source tree at version **0.2.0**.
 
@@ -47,8 +48,8 @@ Last reviewed against the source tree at version **0.2.0**.
 | [`kargo check`](reference/commands.md#kargo-check) | 🟢 | |
 | [`kargo clean`](reference/commands.md#kargo-clean) | 🟢 | |
 | [`kargo watch`](reference/commands.md#kargo-watch) | 🟢 | |
-| [Incremental compilation](design/incremental.md) | 🟢 | Fingerprint-based unit skipping. |
-| [Parallel compilation](design/lifecycle.md#7-compile) | ⚪ | Single-threaded. One unit per build, and `-Xbackend-threads` is unsafe in the supported Kotlin versions, so `[build] jobs` bounds nothing. |
+| [Incremental compilation](design/incremental.md) | 🟢 | Fingerprint-based unit skipping, one unit per source set. |
+| [Parallel compilation](design/lifecycle.md#7-compile) | ⚪ | Single-threaded. The units compile in chain order even where nothing orders them, and `-Xbackend-threads` is unsafe in the supported Kotlin versions, so `[build] jobs` bounds nothing. |
 | [Local build cache](guide/build-cache.md) | 🟢 | `kargo cache stats` / `clean` / `push`. |
 | [Remote build cache](guide/build-cache.md#remote-cache) | ⚪ | `[cache]` keys parse; no transport yet. |
 | [Build profiles](guide/profiles.md) | 🟢 | `dev` and `release`, plus custom profiles. |
@@ -63,6 +64,7 @@ Last reviewed against the source tree at version **0.2.0**.
 | [Multi-target builds](guide/multiplatform.md) | 🟡 | Targets build one at a time via `--target`; no single-pass KMP build. |
 | [Source-set hierarchy inference](reference/source-sets.md) | 🟢 | Intermediate sets are inferred from the target list, a build compiles the chain for its own target, and resources merge along it. |
 | [Explicit `[source-sets.*]`](reference/source-sets.md#explicit-overrides) | 🟢 | Declared directories, parents and target groupings replace what the conventions infer. |
+| [`expect`/`actual`](guide/multiplatform.md#expect-and-actual) | 🔴 | `kargo build` fails on them. `kargo check` accepts them, so a project can type-check and still not build. Until this works, share code without `expect`/`actual` — an interface in common code with a per-platform implementation does the same job. |
 | [`expect`/`actual` validation](guide/multiplatform.md#expectactual-validation) | ⚪ | |
 | [CInterop](guide/multiplatform.md#cinterop) | ⚪ | `[target.*.cinterop]` parses. |
 | [Compose Multiplatform](guide/compose.md) | ⚪ | `[compose]` parses and source-set discovery knows about Compose resources, but the compiler-plugin module is a stub. |

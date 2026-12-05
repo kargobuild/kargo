@@ -37,6 +37,37 @@ pub struct CompilationUnit {
     pub processor_jars: Vec<PathBuf>,
 }
 
+/// Refuse a plan whose units would write to one directory.
+///
+/// Two source set names differing only in case are one directory on Windows
+/// and macOS, so the units compile over each other and a build cache hit
+/// empties the directory before restoring into it. The manifest rejects two
+/// declarations that collide, but a declared name can collide with one
+/// discovery inferred — `[source-sets.JvmMain]` beside a `src/jvmMain` — and
+/// the manifest cannot see the inferred side.
+///
+/// # Errors
+///
+/// `KargoError::Manifest` naming both source sets, since renaming one is the
+/// only way out.
+pub fn reject_colliding_outputs(units: &[CompilationUnit]) -> miette::Result<()> {
+    let mut seen: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
+    for unit in units {
+        let key = unit.output_dir.to_string_lossy().to_lowercase();
+        if let Some(first) = seen.insert(key, &unit.name) {
+            return Err(kargo_util::errors::KargoError::Manifest {
+                message: format!(
+                    "source sets '{first}' and '{}' differ only in case, so they compile to one \
+                     directory and would each overwrite the other",
+                    unit.name
+                ),
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
 impl CompilationUnit {
     /// Returns `true` if this unit has any sources to compile.
     pub fn has_sources(&self) -> bool {

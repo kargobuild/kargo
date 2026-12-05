@@ -48,7 +48,8 @@ crates/kargo-ops/src/ops_build/annotation_processing.rs ksp1_args
 crates/kargo-ops/src/ops_build/ap_cache.rs ApDecision
 crates/kargo-ops/src/ops_build/backend.rs not_a_candidate
 crates/kargo-ops/src/ops_build/buildconfig.rs generate_build_config
-crates/kargo-ops/src/ops_build/compile.rs assemble_unit
+crates/kargo-ops/src/ops_build/compile.rs compile_if_stale
+crates/kargo-ops/src/ops_build/units.rs assemble_units
 crates/kargo-ops/src/ops_build/mod.rs Phase
 crates/kargo-ops/src/ops_build/package.rs package_output
 crates/kargo-ops/src/ops_build/progress.rs during

@@ -22,17 +22,18 @@ use super::Phase;
 /// stale value only ever showed up in what was shipped.
 pub(super) fn package_output(
     phase: Phase<'_>,
-    unit: &CompilationUnit,
+    units: &[CompilationUnit],
+    roots: &[PathBuf],
     compiled: bool,
 ) -> miette::Result<Option<PathBuf>> {
     let ctx = phase.ctx;
-    let resources = Resources::of(ctx, unit);
-    let moved = resources.changed();
+    let packaged = Packaged::of(ctx, units, roots);
+    let moved = packaged.changed();
 
     if moved {
         clear(&ctx.resources_dir);
     }
-    copy_resources(&unit.resource_dirs, &ctx.resources_dir);
+    copy_resources(roots, &ctx.resources_dir);
 
     // One name for both exits below: a build that packaged nothing reports the
     // jar a packaging one would have written.
@@ -46,9 +47,9 @@ pub(super) fn package_output(
         ui::detail("resources: changed (repackaging)");
     }
 
-    match write_jar(phase, &jar, &jar_path)? {
+    match write_jar(phase, units, &jar, &jar_path)? {
         Some(path) => {
-            resources.mark_packaged()?;
+            packaged.mark()?;
             Ok(Some(path))
         }
         // Nothing was written -- no `jar` tool, or no classes to put in one --
@@ -59,16 +60,22 @@ pub(super) fn package_output(
 
 // Spun while it runs: `jar` is a JVM launch over every class the compile
 // produced, which is long enough to be worth attributing.
-fn write_jar(phase: Phase<'_>, jar: &str, jar_path: &Path) -> miette::Result<Option<PathBuf>> {
+fn write_jar(
+    phase: Phase<'_>,
+    units: &[CompilationUnit],
+    jar: &str,
+    jar_path: &Path,
+) -> miette::Result<Option<PathBuf>> {
     let ctx = phase.ctx;
     if let Some(output_dir) = jar_path.parent() {
         std::fs::create_dir_all(output_dir).map_err(KargoError::Io)?;
     }
 
+    let class_dirs: Vec<PathBuf> = units.iter().map(|unit| unit.output_dir.clone()).collect();
     progress::during(phase, &format!("Packaging {jar}..."), || {
         package_jar(&Jar {
             jdk_home: &ctx.preflight.jdk.home,
-            classes_dir: &ctx.classes_dir,
+            class_dirs: &class_dirs,
             resources_dir: &ctx.resources_dir,
             jar_path,
             main_class: ctx.manifest.package.main_class.as_deref(),
@@ -78,6 +85,13 @@ fn write_jar(phase: Phase<'_>, jar: &str, jar_path: &Path) -> miette::Result<Opt
 
 fn existing(jar_path: &Path) -> Option<PathBuf> {
     jar_path.is_file().then(|| jar_path.to_path_buf())
+}
+
+fn holds_something(dir: &Path) -> bool {
+    dir.is_dir()
+        && std::fs::read_dir(dir)
+            .map(|rd| rd.flatten().next().is_some())
+            .unwrap_or(false)
 }
 
 // The directory itself stays: `kargo run` and `kargo test` put it on the
@@ -91,22 +105,32 @@ fn clear(resources_dir: &Path) {
     }
 }
 
-struct Resources {
+// One jar is packaged from every source set's resources and every unit's
+// classes, so this marker is the packaging phase's and not any one unit's.
+const PACKAGE_MARKER: &str = "package";
+
+/// What the jar on disk holds, against what this build would put in one.
+///
+/// The units are part of it, not only the resources: a unit the build found
+/// already current says nothing about whether the jar was packaged from that
+/// same set of them. Deleting a source set leaves every surviving unit
+/// up-to-date, and a jar compared on resources alone would go on shipping the
+/// deleted set's classes.
+struct Packaged {
     fp_dir: PathBuf,
-    unit_name: String,
-    /// What the resource roots hold now.
-    roots: String,
+    /// What this build would package.
+    current: String,
     /// What the jar on disk was packaged from, absent until one has been.
-    packaged: Option<String>,
+    previous: Option<String>,
 }
 
-impl Resources {
-    fn of(ctx: &crate::BuildContext, unit: &CompilationUnit) -> Self {
+impl Packaged {
+    fn of(ctx: &crate::BuildContext, units: &[CompilationUnit], roots: &[PathBuf]) -> Self {
         let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
+        let names: Vec<&str> = units.iter().map(|unit| unit.name.as_str()).collect();
         Self {
-            roots: fingerprint::resources_hash(unit),
-            packaged: fingerprint::load_resources(&fp_dir, &unit.name),
-            unit_name: unit.name.clone(),
+            current: format!("{}+{}", fingerprint::resources_hash(roots), names.join(",")),
+            previous: fingerprint::load_resources(&fp_dir, PACKAGE_MARKER),
             fp_dir,
         }
     }
@@ -115,11 +139,11 @@ impl Resources {
     // it packaged, and reading that as "unchanged" would leave a project that
     // only edits resources packaging a stale jar indefinitely.
     fn changed(&self) -> bool {
-        self.packaged.as_deref() != Some(self.roots.as_str())
+        self.previous.as_deref() != Some(self.current.as_str())
     }
 
-    fn mark_packaged(&self) -> miette::Result<()> {
-        fingerprint::save_resources(&self.fp_dir, &self.unit_name, &self.roots)
+    fn mark(&self) -> miette::Result<()> {
+        fingerprint::save_resources(&self.fp_dir, PACKAGE_MARKER, &self.current)
     }
 }
 
@@ -171,7 +195,10 @@ fn clear_conflicting(dest: &Path, incoming_is_dir: bool) {
 /// What goes into a jar, and where it goes.
 pub(super) struct Jar<'a> {
     pub(super) jdk_home: &'a Path,
-    pub(super) classes_dir: &'a Path,
+    /// Each unit's output, which the jar's entries are relative to. One per
+    /// source set, so a jar built from their shared parent would name every
+    /// class under a source set directory that no classpath knows about.
+    pub(super) class_dirs: &'a [PathBuf],
     pub(super) resources_dir: &'a Path,
     pub(super) jar_path: &'a Path,
     /// Written to the manifest as `Main-Class`, making the jar executable.
@@ -182,7 +209,7 @@ pub(super) struct Jar<'a> {
 pub(super) fn package_jar(jar: &Jar<'_>) -> miette::Result<Option<PathBuf>> {
     let Jar {
         jdk_home,
-        classes_dir,
+        class_dirs,
         resources_dir,
         jar_path,
         main_class,
@@ -193,11 +220,8 @@ pub(super) fn package_jar(jar: &Jar<'_>) -> miette::Result<Option<PathBuf>> {
         return Ok(None);
     }
 
-    let has_classes = classes_dir.is_dir()
-        && std::fs::read_dir(classes_dir)
-            .map(|rd| rd.flatten().next().is_some())
-            .unwrap_or(false);
-    if !has_classes {
+    let populated: Vec<&PathBuf> = class_dirs.iter().filter(|dir| holds_something(dir)).collect();
+    if populated.is_empty() {
         return Ok(None);
     }
 
@@ -208,15 +232,13 @@ pub(super) fn package_jar(jar: &Jar<'_>) -> miette::Result<Option<PathBuf>> {
         args.insert(2, mc.to_string());
     }
 
-    args.push("-C".into());
-    args.push(classes_dir.to_string_lossy().to_string());
-    args.push(".".into());
+    for dir in populated {
+        args.push("-C".into());
+        args.push(dir.to_string_lossy().to_string());
+        args.push(".".into());
+    }
 
-    if resources_dir.is_dir()
-        && std::fs::read_dir(resources_dir)
-            .map(|rd| rd.flatten().next().is_some())
-            .unwrap_or(false)
-    {
+    if holds_something(resources_dir) {
         args.push("-C".into());
         args.push(resources_dir.to_string_lossy().to_string());
         args.push(".".into());
@@ -255,7 +277,8 @@ mod tests {
 
         let jar = package_output(
             fixture::phase(&ctx, &cache, &opts),
-            &fixture::main_unit(&ctx, vec![]),
+            &[fixture::main_unit(&ctx)],
+            &[],
             true,
         )
         .expect("a missing jar tool is reported as `no jar`, not an error");
@@ -282,7 +305,8 @@ mod tests {
         assert_eq!(
             package_output(
                 fixture::phase(&ctx, &cache, &opts),
-                &fixture::main_unit(&ctx, vec![]),
+                &[fixture::main_unit(&ctx)],
+                &[],
                 false
             )
             .expect("nothing to package is not a failure"),
@@ -300,7 +324,8 @@ mod tests {
 
         let jar = package_output(
             fixture::phase(&ctx, &cache, &opts),
-            &fixture::main_unit(&ctx, vec![]),
+            &[fixture::main_unit(&ctx)],
+            &[],
             false,
         )
         .expect("nothing to package is not a failure");
@@ -322,7 +347,8 @@ mod tests {
 
         let jar = package_output(
             fixture::phase(&ctx, &cache, &opts),
-            &fixture::main_unit(&ctx, vec![]),
+            &[fixture::main_unit(&ctx)],
+            &[],
             false,
         )
         .expect("nothing to package is not a failure");
@@ -342,9 +368,11 @@ mod tests {
         let opts = crate::ops_build::BuildOptions::default();
         let resource_root = tmp.path().join("src").join("main").join("resources");
         write(&resource_root.join("app.properties"), "k=v");
-        let unit = fixture::main_unit(&ctx, vec![resource_root]);
+        let units = [fixture::main_unit(&ctx)];
+        let roots = vec![resource_root];
 
-        package_output(fixture::phase(&ctx, &cache, &opts), &unit, false).expect("nothing to package is not a failure");
+        package_output(fixture::phase(&ctx, &cache, &opts), &units, &roots, false)
+            .expect("nothing to package is not a failure");
 
         assert!(
             ctx.resources_dir.join("app.properties").is_file(),
@@ -354,9 +382,9 @@ mod tests {
 
     /// The marker a successful build would have left: the staged resources
     /// recorded as the ones the jar on disk was packaged from.
-    fn mark_packaged(ctx: &crate::BuildContext, unit: &CompilationUnit) {
-        let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
-        fingerprint::save_resources(&fp_dir, &unit.name, &fingerprint::resources_hash(unit))
+    fn mark_packaged(ctx: &crate::BuildContext, units: &[CompilationUnit], roots: &[PathBuf]) {
+        Packaged::of(ctx, units, roots)
+            .mark()
             .expect("the fingerprint directory is writable");
     }
 
@@ -368,15 +396,46 @@ mod tests {
         let opts = crate::ops_build::BuildOptions::default();
         let resource_root = tmp.path().join("src").join("main").join("resources");
         write(&resource_root.join("application.conf"), "port = 8080");
-        let unit = fixture::main_unit(&ctx, vec![resource_root]);
-        mark_packaged(&ctx, &unit);
+        let units = [fixture::main_unit(&ctx)];
+        let roots = vec![resource_root];
+        mark_packaged(&ctx, &units, &roots);
 
-        package_output(fixture::phase(&ctx, &cache, &opts), &unit, false).expect("nothing to package is not a failure");
+        package_output(fixture::phase(&ctx, &cache, &opts), &units, &roots, false)
+            .expect("nothing to package is not a failure");
 
         assert!(
             !ctx.build_dir.join("output").exists(),
             "the jar step creates this directory before it runs, so a no-op build must \
              leave it absent rather than relaunch `jar` on every build"
+        );
+    }
+
+    #[test]
+    fn an_uncompiled_build_repackages_when_the_units_changed() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let ctx = fixture::context(tmp.path(), fixture::manifest(""));
+        let cache = kargo_maven::cache::LocalCache::new(tmp.path());
+        let opts = crate::ops_build::BuildOptions::default();
+        let roots = vec![];
+        let mut gone = fixture::main_unit(&ctx);
+        gone.name = "jvmMain".into();
+        mark_packaged(&ctx, &[fixture::main_unit(&ctx), gone], &roots);
+
+        // The repro: a source set was deleted, so its unit is gone. Every
+        // surviving unit is current, and the resources did not move, so
+        // nothing else here would notice.
+        package_output(
+            fixture::phase(&ctx, &cache, &opts),
+            &[fixture::main_unit(&ctx)],
+            &roots,
+            false,
+        )
+        .expect("nothing to package is not a failure");
+
+        assert!(
+            ctx.build_dir.join("output").is_dir(),
+            "the jar on disk still holds the deleted set's classes, and a marker comparing \
+             resources alone would ship it for the life of the build directory"
         );
     }
 
@@ -393,12 +452,14 @@ mod tests {
             .join("resources")
             .join("application.conf");
         write(&resource, "port = 8080");
-        let unit = fixture::main_unit(&ctx, vec![resource.parent().expect("a parent").to_path_buf()]);
-        mark_packaged(&ctx, &unit);
+        let units = [fixture::main_unit(&ctx)];
+        let roots = vec![resource.parent().expect("a parent").to_path_buf()];
+        mark_packaged(&ctx, &units, &roots);
 
         // The repro: only the resource moves, so nothing recompiles.
         write(&resource, "port = 9090");
-        package_output(fixture::phase(&ctx, &cache, &opts), &unit, false).expect("nothing to package is not a failure");
+        package_output(fixture::phase(&ctx, &cache, &opts), &units, &roots, false)
+            .expect("nothing to package is not a failure");
 
         assert!(
             ctx.build_dir.join("output").is_dir(),
@@ -416,12 +477,15 @@ mod tests {
         let root = tmp.path().join("src").join("main").join("resources");
         write(&root.join("kept.properties"), "k=v");
         write(&root.join("gone.properties"), "k=v");
-        let unit = fixture::main_unit(&ctx, vec![root.clone()]);
-        package_output(fixture::phase(&ctx, &cache, &opts), &unit, true).expect("nothing to package is not a failure");
-        mark_packaged(&ctx, &unit);
+        let units = [fixture::main_unit(&ctx)];
+        let roots = vec![root.clone()];
+        package_output(fixture::phase(&ctx, &cache, &opts), &units, &roots, true)
+            .expect("nothing to package is not a failure");
+        mark_packaged(&ctx, &units, &roots);
 
         std::fs::remove_file(root.join("gone.properties")).expect("the temp file is removable");
-        package_output(fixture::phase(&ctx, &cache, &opts), &unit, false).expect("nothing to package is not a failure");
+        package_output(fixture::phase(&ctx, &cache, &opts), &units, &roots, false)
+            .expect("nothing to package is not a failure");
 
         assert!(
             !ctx.resources_dir.join("gone.properties").exists(),
@@ -443,15 +507,16 @@ mod tests {
         let resource_root = tmp.path().join("src").join("main").join("resources");
         write(&resource_root.join("application.conf"), "port = 8080");
         write(&ctx.classes_dir.join("Main.class"), "");
-        let unit = fixture::main_unit(&ctx, vec![resource_root]);
+        let units = [fixture::main_unit(&ctx)];
+        let roots = vec![resource_root];
 
         // There is no JDK under the temp dir, so `jar` cannot run.
-        package_output(fixture::phase(&ctx, &cache, &opts), &unit, true)
+        package_output(fixture::phase(&ctx, &cache, &opts), &units, &roots, true)
             .expect("a missing jar tool is reported as `no jar`, not an error");
 
         let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
         assert!(
-            fingerprint::load_resources(&fp_dir, "main").is_none(),
+            fingerprint::load_resources(&fp_dir, PACKAGE_MARKER).is_none(),
             "recording a hash no jar was built from would skip the repackage that is still owed"
         );
     }
@@ -531,7 +596,7 @@ mod tests {
 
         let packaged = package_jar(&Jar {
             jdk_home: &tmp.path().join("fake-jdk"),
-            classes_dir: &classes,
+            class_dirs: std::slice::from_ref(&classes),
             resources_dir: &tmp.path().join("resources"),
             jar_path: &tmp.path().join("out.jar"),
             main_class: None,
@@ -552,7 +617,7 @@ mod tests {
 
         let packaged = package_jar(&Jar {
             jdk_home: &tmp.path().join("fake-jdk"),
-            classes_dir: &classes,
+            class_dirs: std::slice::from_ref(&classes),
             resources_dir: &tmp.path().join("resources"),
             jar_path: &tmp.path().join("out.jar"),
             main_class: Some("com.example.MainKt"),

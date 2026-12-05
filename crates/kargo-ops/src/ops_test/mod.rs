@@ -1,10 +1,10 @@
 //! Operation: build and run tests.
 //!
-//! `test` builds the main sources through `ops_build`, compiles the test
-//! source set against that output, and runs it. Each of those is a module:
+//! `test` builds the main sources through `ops_build`, compiles each test
+//! source set against that output, and runs them. Each of those is a module:
 //! [`junit`] provisions the console launcher, [`jars`] the dev-dependencies,
-//! [`compile`] builds the test unit, [`runner`] invokes it, and [`discovery`]
-//! finds entry points when there is no launcher to scan with.
+//! [`compile`] builds the test units, [`runner`] invokes them, and
+//! [`discovery`] finds entry points when there is no launcher to scan with.
 
 mod compile;
 mod discovery;
@@ -14,7 +14,6 @@ mod runner;
 
 use std::path::{Path, PathBuf};
 
-use kargo_compiler::source_set_discovery::collect_kotlin_files;
 use kargo_util::errors::KargoError;
 use kargo_util::process::CommandBuilder;
 use kargo_util::ui;
@@ -42,7 +41,7 @@ struct Session<'a> {
     filter: Option<&'a str>,
     /// The global config, for the job count and the build cache's location.
     config: kargo_core::config::Global,
-    /// The daemon the test unit compiles in. `kargo test` compiles twice --
+    /// The daemon the test units compile in. `kargo test` compiles twice --
     /// the main sources and then the tests -- so without this it paid
     /// compiler startup twice in one command.
     daemon: Option<kargo_compiler::daemon::Daemon>,
@@ -70,8 +69,8 @@ impl Session<'_> {
 pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>, verbose: bool) -> miette::Result<()> {
     let mut build = build_main(project_dir, target, verbose).await?;
 
-    let sources = collect_kotlin_files(&test_kotlin_dirs(&build));
-    if sources.is_empty() {
+    let sets = build.discovered.test_files(build.target);
+    if sets.iter().all(|set| set.kotlin.is_empty()) {
         ui::status("Testing", "no test sources found");
         return Ok(());
     }
@@ -110,18 +109,21 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
         daemon,
     };
 
-    let unit = compile::assemble_unit(&session, sources);
-    ui::status("Compiling", &format!("{} test source file(s)", unit.sources.len()));
-    compile::compile_if_stale(&session, &unit)?;
+    let units = compile::assemble_units(&session, sets)?;
+    let files: usize = units.iter().map(|unit| unit.sources.len()).sum();
+    ui::status("Compiling", &format!("{files} test source file(s)"));
+    for unit in &units {
+        compile::compile_if_stale(&session, unit)?;
+    }
 
     // Counts what Kargo knows -- the files it compiled. The number of tests is
     // the launcher's to report, and it does, in a summary that now arrives as
     // it is produced; the old line here said `N test(s)` about source files and
     // was wrong by a factor of six on the Ktor sample.
-    ui::status("Running", &format!("tests from {} file(s)", unit.sources.len()));
+    ui::status("Running", &format!("tests from {files} file(s)"));
 
     let started = std::time::Instant::now();
-    let status = runner::run(&session, &unit).await?;
+    let status = runner::run(&session, &units).await?;
     runner::report(status, started.elapsed())
 }
 
@@ -167,15 +169,6 @@ async fn build_quietly(project_dir: &Path, target: Option<&str>, verbose: bool) 
     .into())
 }
 
-fn test_kotlin_dirs(build: &BuildResult) -> Vec<PathBuf> {
-    build
-        .discovered
-        .test_chain(build.target)
-        .into_iter()
-        .flat_map(|ss| ss.kotlin_dirs.clone())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     pub(in crate::ops_test) mod fixture {
@@ -188,7 +181,6 @@ mod tests {
         use std::path::{Path, PathBuf};
 
         use kargo_compiler::classpath::Classpath;
-        use kargo_compiler::source_set_discovery::DiscoveredSources;
         use kargo_core::lockfile::Lockfile;
         use kargo_core::manifest::Manifest;
         use kargo_core::target::KotlinTarget;
@@ -196,6 +188,24 @@ mod tests {
         use super::Session;
         use crate::ops_build::BuildResult;
         use crate::ops_setup::PreflightResult;
+
+        /// The one main unit a single-target build leaves behind, which the
+        /// test classpath is assembled on top of.
+        pub(in crate::ops_test) fn main_unit(output_dir: &Path) -> kargo_compiler::unit::CompilationUnit {
+            kargo_compiler::unit::CompilationUnit {
+                name: "main".into(),
+                target: KotlinTarget::Jvm,
+                sources: vec![],
+                resource_dirs: vec![],
+                classpath: vec![],
+                output_dir: output_dir.to_path_buf(),
+                java_target: "21".to_string(),
+                compiler_args: vec![],
+                is_test: false,
+                generated_sources: vec![],
+                processor_jars: vec![],
+            }
+        }
 
         pub(in crate::ops_test) fn build_result(root: &Path, test_jars: Vec<PathBuf>) -> BuildResult {
             let build_dir = root.join("build").join("jvm").join("dev");
@@ -205,16 +215,21 @@ mod tests {
                 kotlinc: root.join("kotlin").join("bin").join("kotlinc"),
                 kotlin_native: None,
             };
+            let manifest =
+                Manifest::parse_toml("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkotlin = \"2.3.0\"\n")
+                    .expect("the fixture parses");
 
             BuildResult {
                 target: KotlinTarget::Jvm,
                 profile_name: "dev".to_string(),
-                classes_dir: build_dir.join("classes"),
+                main_units: vec![main_unit(&build_dir.join("classes").join("main"))],
                 build_dir,
                 output_jar: None,
                 success: true,
-                manifest: Manifest::parse_toml("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkotlin = \"2.3.0\"\n")
-                    .expect("the fixture parses"),
+                // The Maven layout's `main` and `test`, which is what decides
+                // the main output a test unit compiles against.
+                discovered: kargo_compiler::source_set_discovery::discover(root, &manifest),
+                manifest,
                 lockfile: Lockfile { package: vec![] },
                 preflight: PreflightResult {
                     jdk: kargo_toolchain::sdk::JdkInfo {
@@ -231,7 +246,6 @@ mod tests {
                     test_jars,
                     ..Classpath::default()
                 },
-                discovered: DiscoveredSources::default(),
             }
         }
 
@@ -250,45 +264,6 @@ mod tests {
 
     use self::fixture::{build_result, session};
     use super::*;
-
-    #[test]
-    fn the_test_source_directories_come_from_every_test_source_set() {
-        let tmp = tempfile::tempdir().expect("a temp dir is available");
-        let mut build = build_result(tmp.path(), vec![]);
-        let common = tmp.path().join("src").join("commonTest").join("kotlin");
-        let jvm = tmp.path().join("src").join("jvmTest").join("kotlin");
-        build.discovered.test_sources = vec![
-            kargo_core::source_set::SourceSet {
-                name: "commonTest".into(),
-                kotlin_dirs: vec![common.clone()],
-                resource_dirs: vec![],
-                depends_on: std::collections::BTreeSet::new(),
-            },
-            kargo_core::source_set::SourceSet {
-                name: "jvmTest".into(),
-                kotlin_dirs: vec![jvm.clone()],
-                resource_dirs: vec![],
-                depends_on: std::collections::BTreeSet::from(["commonTest".to_string()]),
-            },
-        ];
-
-        assert_eq!(
-            test_kotlin_dirs(&build),
-            vec![common, jvm],
-            "a KMP project's tests live in several source sets and all of them run"
-        );
-    }
-
-    #[test]
-    fn a_project_with_no_test_source_sets_has_no_test_directories() {
-        let tmp = tempfile::tempdir().expect("a temp dir is available");
-        let build = build_result(tmp.path(), vec![]);
-
-        assert!(
-            test_kotlin_dirs(&build).is_empty(),
-            "with nowhere to look for tests the run reports that and stops"
-        );
-    }
 
     #[test]
     fn the_job_count_is_always_usable() {

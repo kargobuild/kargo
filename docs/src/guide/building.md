@@ -49,13 +49,16 @@ versions, verifies cached artifacts, and compiles.
 
 ```text
 build/<target>/<profile>/
-├── classes/                   # compiled classes or klibs
+├── classes/
+│   └── <sourceSetName>/       # compiled classes or klibs, per source set
 └── output/
     └── my-service-1.2.0.jar
 ```
 
 Each target-and-profile pair owns its directory, so switching between `dev` and
-`release` never invalidates the other's work.
+`release` never invalidates the other's work. Each source set owns a directory
+under `classes/` for the same reason: editing `jvmMain` leaves `commonMain`'s
+output, and its cache entry, alone.
 
 Incremental fingerprints live in `.kargo/fingerprints/`, outside `build/`.
 

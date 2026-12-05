@@ -243,6 +243,30 @@ impl TargetCompiler for JvmCompiler {
 /// `-no-reflect` because nothing puts kotlin-reflect on the runtime classpath.
 pub const ADDED_FLAGS: [&str; 1] = ["-no-reflect"];
 
+/// The argument that makes `outputs` friends of the unit being compiled, so
+/// its `internal` declarations are visible.
+///
+/// Kotlin scopes `internal` to a module, and a module here is one unit. A
+/// source set sees `internal` in the sets above it and a test sees `internal`
+/// in the main code it covers, so both are friendships separate compiler
+/// invocations would otherwise hide. Only the JVM backends take the flag;
+/// anything else pays that visibility rather than failing on an argument its
+/// compiler cannot parse.
+///
+/// Goes in the unit's `compiler_args`, which the fingerprint already covers.
+pub fn friend_paths(target: KotlinTarget, outputs: &[PathBuf]) -> Option<String> {
+    if outputs.is_empty() || !matches!(target, KotlinTarget::Jvm | KotlinTarget::Android) {
+        return None;
+    }
+
+    let joined = outputs
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(format!("-Xfriend-paths={joined}"))
+}
+
 /// The `kotlinc` arguments for one unit, in the order they are written to the
 /// [argfile](crate::argfile).
 ///
@@ -255,6 +279,8 @@ pub fn build_args(unit: &CompilationUnit, sources: &[PathBuf], output_dir: &Path
         output_dir.to_string_lossy().into(),
         "-jvm-target".into(),
         unit.java_target.clone(),
+        "-module-name".into(),
+        unit.name.clone(),
     ];
     args.extend(ADDED_FLAGS.iter().map(|flag| (*flag).to_string()));
 

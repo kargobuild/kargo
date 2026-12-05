@@ -48,9 +48,9 @@ missing.
 
 ## 5. Plan the unit graph
 
-> ⚪ One unit, not a graph, today: every main source set is flattened into a
-> single `main` unit, and `kargo test` compiles a `test` unit after it. The
-> graph is the model being built towards, not what the build plans now.
+> ⚪ A list, not yet a graph: one unit per source set, compiled from
+> `commonMain` down, and `kargo test` does the same for the test sets
+> afterwards. Nothing yet overlaps two of them.
 
 Discover [source sets](../reference/source-sets.md) from the project layout and
 build a graph of [compilation units](../reference/glossary.md#compilation-unit).
@@ -72,8 +72,8 @@ participates in incremental builds correctly.
 Surviving units are dispatched to the compiler backend for their target —
 `kotlinc`, `kotlinc-js`, or `kotlinc-native`.
 
-> ⚪ Compilation is single-threaded. There is one unit per build, so there is
-> nothing to overlap, and `[build] jobs` bounds nothing today — see
+> ⚪ Compilation is single-threaded. The units compile one after another even
+> where nothing orders them, so `[build] jobs` bounds nothing today — see
 > [`jobs`](../reference/config.md#build).
 
 A fingerprint miss checks the [build cache](../guide/build-cache.md) before

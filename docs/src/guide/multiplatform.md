@@ -36,6 +36,12 @@ source set is the target name in camelCase plus `Main` or `Test`.
 
 ## expect and actual
 
+> **Status:** 🔴 Does not build yet. `kargo build` fails on an `expect`
+> declaration, and `kargo check` does not — so a project using them can
+> type-check and still not build. Until this works, declare an interface in
+> common code and implement it per platform, which needs nothing special from
+> the build. Common code that does not use `expect`/`actual` is unaffected.
+
 Declare the shape in common code, implement it per platform:
 
 ```kotlin

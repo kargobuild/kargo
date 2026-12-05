@@ -1,0 +1,19 @@
+[package]
+name = "kmp-sample"
+group = "com.example"
+version = "0.1.0"
+kotlin = "2.4.21"
+main-class = "com.example.MainKt"
+
+[targets.jvm]
+java-target = "21"
+
+[source-sets.legacyMain]
+kotlin = ["legacy/src/kotlin"]
+depends-on = ["commonMain"]
+targets = ["jvm"]
+
+[dependencies]
+
+[dev-dependencies]
+kotlin-test = "org.jetbrains.kotlin:kotlin-test:2.4.21"

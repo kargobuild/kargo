@@ -22,7 +22,10 @@ pub(super) async fn run_annotation_processing(phase: Phase<'_>, all_kotlin_dirs:
         return Ok(());
     }
 
-    let inputs = ap_inputs(phase);
+    // Every source set at once: a processor sees the whole project, and the
+    // units it generates for are described after it has run.
+    let sources = phase.all_sources();
+    let inputs = ap_inputs(phase, &sources);
     let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
     let changed_files = match ap_cache::annotation_processing_decision(inputs, &ctx.generated_dir, &fp_dir) {
         ApDecision::UpToDate => {
@@ -43,7 +46,7 @@ pub(super) async fn run_annotation_processing(phase: Phase<'_>, all_kotlin_dirs:
     }
 
     if declares(processors, plugins::ProcessorKind::Kapt) {
-        let ap = ap_context(phase, phase.main_sources, &ctx.classpath.kapt_jars);
+        let ap = ap_context(phase, &sources, &ctx.classpath.kapt_jars);
         run_kapt(phase, ap)?;
     }
 
@@ -51,9 +54,9 @@ pub(super) async fn run_annotation_processing(phase: Phase<'_>, all_kotlin_dirs:
     Ok(())
 }
 
-fn ap_inputs<'a>(phase: Phase<'a>) -> ApInputs<'a> {
+fn ap_inputs<'a>(phase: Phase<'a>, sources: &'a [PathBuf]) -> ApInputs<'a> {
     ApInputs {
-        sources: phase.main_sources,
+        sources,
         processors: phase.processors,
         cache: phase.cache,
         project_dir: &phase.ctx.project_dir,
@@ -132,8 +135,9 @@ fn run_ksp_pass(
             },
         ),
         plugins::KspToolchain::Ksp1 { .. } => {
+            let sources = phase.all_sources();
             let ap = plugins::ApContext {
-                sources: phase.main_sources,
+                sources: &sources,
                 ..ap
             };
             run_ksp1_pass(ksp, &ap, &ctx.profile, &ctx.manifest.ksp_options)?;
@@ -674,7 +678,7 @@ mod tests {
         _tmp: tempfile::TempDir,
         ctx: crate::BuildContext,
         processors: Vec<plugins::ProcessorInfo>,
-        sources: Vec<PathBuf>,
+        sources: Vec<kargo_compiler::source_set_discovery::Files>,
         cache: kargo_maven::cache::LocalCache,
         opts: crate::ops_build::BuildOptions,
     }
@@ -698,7 +702,7 @@ name = \"demo\"
 
             Self {
                 cache: kargo_maven::cache::LocalCache::new(tmp.path()),
-                sources: vec![source],
+                sources: vec![crate::ops_build::tests::fixture::source_set("main", vec![source])],
                 opts: crate::ops_build::BuildOptions::default(),
                 processors,
                 ctx,
@@ -723,10 +727,12 @@ name = \"demo\"
     fn the_annotation_processing_inputs_are_the_phases_own() {
         let fixture = PhaseFixture::new(vec![processor(plugins::ProcessorKind::Ksp)]);
 
-        let inputs = ap_inputs(fixture.phase());
+        let phase = fixture.phase();
+        let sources = phase.all_sources();
+        let inputs = ap_inputs(phase, &sources);
 
         assert_eq!(
-            inputs.sources, fixture.sources,
+            inputs.sources, sources,
             "a decision made over different sources than the pass reads is a decision about nothing"
         );
         assert_eq!(inputs.processors.len(), 1);
@@ -738,7 +744,9 @@ name = \"demo\"
         let fixture = PhaseFixture::new(vec![processor(plugins::ProcessorKind::Kapt)]);
         let scope_jars = vec![PathBuf::from("kapt-processor.jar")];
 
-        let ap = ap_context(fixture.phase(), &fixture.sources, &scope_jars);
+        let phase = fixture.phase();
+        let sources = phase.all_sources();
+        let ap = ap_context(phase, &sources, &scope_jars);
 
         assert_eq!(
             ap.processor_scope_jars, scope_jars,
@@ -848,7 +856,8 @@ name = \"demo\"
         std::fs::write(generated.join("Generated.kt"), "object Generated").expect("the temp dir is writable");
 
         let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
-        ap_cache::mark_annotation_processing_done(ap_inputs(phase), &fp_dir);
+        let sources = phase.all_sources();
+        ap_cache::mark_annotation_processing_done(ap_inputs(phase, &sources), &fp_dir);
 
         run_annotation_processing(phase, &[])
             .await

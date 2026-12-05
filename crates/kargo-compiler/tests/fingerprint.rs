@@ -734,13 +734,11 @@ fn settings_markers_are_kept_per_unit() {
     );
 }
 
-/// A unit with one resource root holding `application.conf`.
-fn with_resources(tmp: &Path, content: &str) -> kargo_compiler::unit::CompilationUnit {
+/// One resource root holding `application.conf`.
+fn with_resources(tmp: &Path, content: &str) -> Vec<PathBuf> {
     let root = tmp.join("src").join("main").join("resources");
     write(&root.join("application.conf"), content);
-    let mut u = unit("main", tmp.join("out"));
-    u.resource_dirs = vec![root];
-    u
+    vec![root]
 }
 
 #[test]
@@ -763,12 +761,11 @@ fn the_resources_hash_covers_a_nested_resource() {
     let root = tmp.path().join("resources");
     let nested = root.join("i18n").join("messages.properties");
     write(&nested, "greeting=hello");
-    let mut u = unit("main", tmp.path().join("out"));
-    u.resource_dirs = vec![root];
+    let roots = vec![root];
 
-    let before = fingerprint::resources_hash(&u);
+    let before = fingerprint::resources_hash(&roots);
     write(&nested, "greeting=hi");
-    let after = fingerprint::resources_hash(&u);
+    let after = fingerprint::resources_hash(&roots);
 
     assert_ne!(
         before, after,
@@ -783,15 +780,12 @@ fn the_resources_hash_ignores_the_order_of_the_roots() {
     let other = tmp.path().join("jvm");
     write(&one.join("a.properties"), "a");
     write(&other.join("b.properties"), "b");
-    let mut u = unit("main", tmp.path().join("out"));
 
-    u.resource_dirs = vec![one.clone(), other.clone()];
-    let discovered = fingerprint::resources_hash(&u);
-    u.resource_dirs = vec![other, one];
+    let discovered = fingerprint::resources_hash(&[one.clone(), other.clone()]);
 
     assert_eq!(
         discovered,
-        fingerprint::resources_hash(&u),
+        fingerprint::resources_hash(&[other, one]),
         "the roots are copied into one staged directory, where the order they were \
          discovered in does not survive"
     );
@@ -800,9 +794,9 @@ fn the_resources_hash_ignores_the_order_of_the_roots() {
 #[test]
 fn the_resources_hash_notices_a_resource_that_is_gone() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
-    let u = with_resources(tmp.path(), "port = 8080");
+    let roots = with_resources(tmp.path(), "port = 8080");
 
-    let before = fingerprint::resources_hash(&u);
+    let before = fingerprint::resources_hash(&roots);
     std::fs::remove_file(
         tmp.path()
             .join("src")
@@ -811,7 +805,7 @@ fn the_resources_hash_notices_a_resource_that_is_gone() {
             .join("application.conf"),
     )
     .expect("the temp file is removable");
-    let after = fingerprint::resources_hash(&u);
+    let after = fingerprint::resources_hash(&roots);
 
     assert_ne!(
         before, after,
@@ -824,7 +818,8 @@ fn the_compile_fingerprint_ignores_resources() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
     let source = tmp.path().join("Main.kt");
     write(&source, "fun main() {}");
-    let mut u = with_resources(tmp.path(), "port = 8080");
+    let mut u = unit("main", tmp.path().join("out"));
+    u.resource_dirs = with_resources(tmp.path(), "port = 8080");
     u.sources = vec![source];
 
     let before = fingerprint::compute(&u, "2.3.0");

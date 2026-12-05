@@ -4,8 +4,9 @@
 //! KSP/KAPT code generation -> main compilation -> test compilation.
 //! Uses `petgraph` to perform topological sorting.
 //!
-//! Not reached from the build path: every main source set is flattened into one
-//! `main` unit, so there is no ordering yet for a graph to express.
+//! Not reached from the build path: a build describes one unit per source set
+//! and compiles them in chain order, which is the ordering a graph would
+//! express. The graph earns its place once units can compile in parallel.
 
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::Topo;

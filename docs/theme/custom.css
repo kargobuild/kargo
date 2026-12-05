@@ -111,6 +111,8 @@ html.rust {
     --k-green-bg: #e8f8f0;
     --k-amber-fg: #8a5b00;
     --k-amber-bg: #fff6e6;
+    --k-red-fg: #b42318;
+    --k-red-bg: #fdecec;
     --k-slate-fg: #5a6072;
     --k-slate-bg: #f0f2f7;
     --k-sidebar-wash: rgba(255, 176, 32, 0.1);
@@ -196,6 +198,8 @@ html.ayu {
     --k-green-bg: #0f2a1f;
     --k-amber-fg: #ffcf70;
     --k-amber-bg: #2a1f0c;
+    --k-red-fg: #ff9b97;
+    --k-red-bg: #2c1416;
     --k-slate-fg: #a6abba;
     --k-slate-bg: #1d1f2c;
     --k-sidebar-wash: rgba(255, 138, 61, 0.07);
@@ -1113,6 +1117,10 @@ body,
     background: linear-gradient(90deg, #6b7280, #9aa0b0);
 }
 
+.content blockquote.k-status.is-blocked::before {
+    background: linear-gradient(90deg, #c4262b, #ff8a87);
+}
+
 /* Status pill, replacing the bare emoji. */
 .k-pill {
     display: inline-flex;
@@ -1150,6 +1158,11 @@ body,
 .k-pill.is-planned {
     color: var(--k-slate-fg);
     background: var(--k-slate-bg);
+}
+
+.k-pill.is-blocked {
+    color: var(--k-red-fg);
+    background: var(--k-red-bg);
 }
 
 /* In tables the pill is the whole cell — keep it tight. */
@@ -1573,6 +1586,11 @@ a.k-card:hover::before {
 .k-dot.is-planned {
     background: var(--k-faint);
     color: var(--k-faint);
+}
+
+.k-dot.is-blocked {
+    background: var(--k-red);
+    color: var(--k-red);
 }
 
 .k-status-cell {

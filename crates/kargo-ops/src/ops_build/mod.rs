@@ -14,12 +14,14 @@ mod buildconfig;
 mod compile;
 mod package;
 pub(crate) mod progress;
+mod units;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kargo_compiler::plugins;
-use kargo_compiler::source_set_discovery::collect_kotlin_files;
+use kargo_compiler::source_set_discovery::Files;
+use kargo_compiler::unit::CompilationUnit;
 use kargo_core::lockfile::Lockfile;
 use kargo_core::manifest::Manifest;
 use kargo_core::target::KotlinTarget;
@@ -27,8 +29,8 @@ use kargo_util::ui;
 
 use crate::ops_setup;
 
-pub use compile::detect_compiler_plugins;
-pub(crate) use compile::{assemble_unit, progress_message};
+pub use units::detect_compiler_plugins;
+pub(crate) use units::{assemble_flat_unit, progress_message};
 
 /// Options for a build invocation.
 #[derive(Default)]
@@ -57,8 +59,10 @@ pub struct BuildResult {
     pub profile_name: String,
     /// Root of this target and profile's build output.
     pub build_dir: PathBuf,
-    /// Where the compiler wrote its classes.
-    pub classes_dir: PathBuf,
+    /// The units that were compiled, in compile order. Each owns the
+    /// directory its classes went to, which is what `run` and `test` put on a
+    /// classpath.
+    pub main_units: Vec<CompilationUnit>,
     /// Path to the packaged output JAR, if produced.
     pub output_jar: Option<PathBuf>,
     /// Whether the build completed. A failure is reported as an error
@@ -76,6 +80,13 @@ pub struct BuildResult {
     pub discovered: kargo_compiler::source_set_discovery::DiscoveredSources,
 }
 
+impl BuildResult {
+    /// Where each unit's classes are, in the order they must be read in.
+    pub fn class_dirs(&self) -> Vec<PathBuf> {
+        self.main_units.iter().map(|unit| unit.output_dir.clone()).collect()
+    }
+}
+
 /// What a build phase needs beyond the context it was loaded with.
 ///
 /// Grouped because all five travel together through every phase, and a phase
@@ -85,7 +96,7 @@ pub struct BuildResult {
 pub(super) struct Phase<'a> {
     pub(super) ctx: &'a crate::BuildContext,
     pub(super) processors: &'a [plugins::ProcessorInfo],
-    pub(super) main_sources: &'a [PathBuf],
+    pub(super) main_sources: &'a [Files],
     pub(super) cache: &'a kargo_maven::cache::LocalCache,
     pub(super) opts: &'a BuildOptions,
     /// The build-tools backend, when the build is using one. `None` compiles
@@ -97,10 +108,18 @@ pub(super) struct Phase<'a> {
     pub(super) daemon: Option<&'a kargo_compiler::daemon::Daemon>,
 }
 
+impl Phase<'_> {
+    /// Every main source set's files in one list, for a step that runs over
+    /// the whole project rather than one unit at a time.
+    pub(super) fn all_sources(&self) -> Vec<PathBuf> {
+        self.main_sources.iter().flat_map(|set| set.kotlin.clone()).collect()
+    }
+}
+
 /// What [`prepare`] found and put in place, owning what a [`Phase`] borrows.
 pub(crate) struct Prepared {
-    /// The hand-written Kotlin sources. Empty means there is nothing to do.
-    pub(crate) main_sources: Vec<PathBuf>,
+    /// The hand-written Kotlin sources, by the source set that holds them.
+    main_sources: Vec<Files>,
     processors: Vec<plugins::ProcessorInfo>,
     cache: kargo_maven::cache::LocalCache,
 }
@@ -110,6 +129,12 @@ impl Prepared {
     /// between it and the first phase.
     pub(crate) fn cache(&self) -> &kargo_maven::cache::LocalCache {
         &self.cache
+    }
+
+    /// Whether any source set holds a file to compile. Nothing does on an
+    /// empty project, which is a warning rather than a failure.
+    pub(crate) fn has_sources(&self) -> bool {
+        self.main_sources.iter().any(|set| !set.kotlin.is_empty())
     }
 
     /// Borrow this preparation as the argument every phase takes.
@@ -144,12 +169,12 @@ pub(crate) async fn prepare(ctx: &crate::BuildContext, opts: &BuildOptions) -> m
     let cache = kargo_maven::cache::LocalCache::shared(&ctx.project_dir);
 
     let prepared = Prepared {
-        main_sources: collect_kotlin_files(&kotlin_dirs),
+        main_sources: ctx.discovered.main_files(ctx.target),
         processors: plugins::detect_processors(&ctx.manifest, &cache),
         cache,
     };
 
-    if prepared.main_sources.is_empty() {
+    if !prepared.has_sources() {
         return Ok(prepared);
     }
 
@@ -204,9 +229,9 @@ pub async fn build(project_dir: &Path, opts: &BuildOptions) -> miette::Result<Bu
     }
 
     let prepared = prepare(&ctx, opts).await?;
-    if prepared.main_sources.is_empty() {
+    if !prepared.has_sources() {
         ui::status_warn("Warning", "no Kotlin source files to compile");
-        return Ok(result_of(ctx, None));
+        return Ok(result_of(ctx, vec![], None));
     }
 
     let daemon = backend::daemon(&ctx);
@@ -217,23 +242,28 @@ pub async fn build(project_dir: &Path, opts: &BuildOptions) -> miette::Result<Bu
         ..prepared.phase(&ctx, opts)
     };
     let compilation = compile::run_main_compilation(phase)?;
-    let output_jar = package::package_output(phase, &compilation.main_unit, compilation.compiled)?;
+    let output_jar = package::package_output(
+        phase,
+        &compilation.units,
+        &units::resource_roots(&ctx),
+        compilation.compiled(),
+    )?;
 
     if !opts.quiet {
         report_outcome(phase, &compilation, output_jar.as_deref(), start.elapsed());
     }
 
-    Ok(result_of(ctx, output_jar))
+    Ok(result_of(ctx, compilation.units, output_jar))
 }
 
 // `build` returns before compiling when there is nothing to compile, and the
 // two exits must agree on what they hand back.
-fn result_of(ctx: crate::BuildContext, output_jar: Option<PathBuf>) -> BuildResult {
+fn result_of(ctx: crate::BuildContext, main_units: Vec<CompilationUnit>, output_jar: Option<PathBuf>) -> BuildResult {
     BuildResult {
         target: ctx.target,
         profile_name: ctx.profile_name,
         build_dir: ctx.build_dir,
-        classes_dir: ctx.classes_dir,
+        main_units,
         output_jar,
         success: true,
         manifest: ctx.manifest,
@@ -265,16 +295,17 @@ fn report_outcome(
 // A build that compiled nothing says `up-to-date` rather than `0 source
 // file(s)`, so a no-op build does not read as one that found no sources.
 //
-// The count is the unit's size, which under the default backend is also what was
-// recompiled. The build-tools backend recompiles a subset it decides on itself,
-// so the line says `incremental` rather than letting the count be read as the
-// work done.
+// The count is the size of the units that compiled, which under the default
+// backend is also what was recompiled. The build-tools backend recompiles a
+// subset it decides on itself, so the line says `incremental` rather than
+// letting the count be read as the work done.
 fn outcome_summary(phase: Phase<'_>, compilation: &compile::CompilationOutput, elapsed: Duration) -> String {
-    let what = work_done(
-        compilation.compiled,
-        compilation.main_unit.sources.len(),
-        compilation.incremental,
-    );
+    let what = work_done(&Work {
+        compiled: compilation.compiled(),
+        sources: compilation.compiled_sources(),
+        skipped: compilation.skipped(),
+        incremental: compilation.incremental(),
+    });
 
     format!(
         "{what} [{} {}] in {}",
@@ -284,14 +315,31 @@ fn outcome_summary(phase: Phase<'_>, compilation: &compile::CompilationOutput, e
     )
 }
 
-fn work_done(compiled: bool, sources: usize, incremental: bool) -> String {
-    if !compiled {
+// What a build did, and what it found it did not have to do. Grouped because
+// they are read together: the count means nothing without knowing which units
+// it covers.
+struct Work<'a> {
+    compiled: bool,
+    sources: usize,
+    skipped: Vec<&'a str>,
+    incremental: bool,
+}
+
+// A multiplatform build compiles one source set and skips another, so the
+// units it skipped are named: a count alone would read as the whole project.
+fn work_done(work: &Work<'_>) -> String {
+    if !work.compiled {
         return "up-to-date".to_string();
     }
-    if incremental {
-        return format!("{sources} source file(s), incremental");
+
+    let mut what = format!("{} source file(s)", work.sources);
+    if work.incremental {
+        what.push_str(", incremental");
     }
-    format!("{sources} source file(s)")
+    if !work.skipped.is_empty() {
+        what.push_str(&format!(" ({} up-to-date)", work.skipped.join(", ")));
+    }
+    what
 }
 
 #[cfg(test)]
@@ -304,11 +352,11 @@ mod tests {
         //! public and every type it holds is constructible, so a context can be
         //! described directly instead.
 
-        use std::path::Path;
+        use std::path::{Path, PathBuf};
 
         use kargo_compiler::classpath::Classpath;
         use kargo_compiler::env::BuildEnv;
-        use kargo_compiler::source_set_discovery::DiscoveredSources;
+        use kargo_compiler::source_set_discovery::{DiscoveredSources, Files};
         use kargo_core::lockfile::Lockfile;
         use kargo_core::manifest::Manifest;
         use kargo_core::target::KotlinTarget;
@@ -344,23 +392,49 @@ mod tests {
             }
         }
 
-        /// The main unit a build would have assembled, holding the resource
-        /// roots given.
+        /// One source set's contribution, as `prepare` would have collected
+        /// it.
+        pub(crate) fn source_set(name: &str, kotlin: Vec<PathBuf>) -> Files {
+            Files {
+                set: name.to_string(),
+                kotlin,
+                resources: vec![],
+            }
+        }
+
+        /// Point `ctx.discovered` at a main chain, each set depending on the
+        /// one before it.
         ///
-        /// Packaging reads the roots off the unit rather than re-deriving them
-        /// from the source sets, so a test that stages resources names them
-        /// here.
-        pub(crate) fn main_unit(
-            ctx: &BuildContext,
-            resource_dirs: Vec<std::path::PathBuf>,
-        ) -> kargo_compiler::unit::CompilationUnit {
+        /// Which sets sit above which is what decides a unit's classpath and
+        /// its friend paths, so a test about either has to say.
+        pub(crate) fn main_chain(ctx: &mut BuildContext, names: &[&str]) {
+            let src = ctx.project_dir.join("src");
+            ctx.discovered.main_sources = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let set = kargo_core::source_set::SourceSet::new(*name, src.clone());
+                    match i.checked_sub(1).and_then(|p| names.get(p)) {
+                        Some(parent) => set.with_depends_on(*parent),
+                        None => set,
+                    }
+                })
+                .collect();
+        }
+
+        /// The one unit a single-target build assembles.
+        ///
+        /// Resource roots are packaging's own argument rather than the unit's,
+        /// because a source set can own resources and no Kotlin, so a test
+        /// that stages resources passes them separately.
+        pub(crate) fn main_unit(ctx: &BuildContext) -> kargo_compiler::unit::CompilationUnit {
             kargo_compiler::unit::CompilationUnit {
                 name: "main".into(),
                 target: ctx.target,
                 sources: vec![],
-                resource_dirs,
+                resource_dirs: vec![],
                 classpath: vec![],
-                output_dir: ctx.classes_dir.clone(),
+                output_dir: ctx.classes_dir.join("main"),
                 java_target: "21".to_string(),
                 compiler_args: vec![],
                 is_test: false,
@@ -461,15 +535,14 @@ mod tests {
             .await
             .expect("no processors are declared, so nothing reaches a toolchain");
 
-        assert_eq!(
-            prepared.main_sources.len(),
-            1,
+        assert!(
+            prepared.has_sources(),
             "the one source on disk has to reach the caller, which decides whether to compile"
         );
-        let unit = assemble_unit(prepared.phase(&ctx, &opts));
+        let unit = assemble_flat_unit(prepared.phase(&ctx, &opts), "check");
         assert!(
             unit.sources.contains(&ctx.generated_dir.join("BuildConfig.kt")),
-            "`kargo check` assembles this same unit, and it reported unresolved references to \
+            "`kargo check` assembles this unit, and it reported unresolved references to \
              BuildConfig until the preparation was shared: {:?}",
             unit.sources
         );
@@ -485,7 +558,7 @@ mod tests {
             .expect("an empty project is not a failure");
 
         assert!(
-            prepared.main_sources.is_empty(),
+            !prepared.has_sources(),
             "the caller's `no Kotlin source files` warning keys on this"
         );
         assert!(
@@ -496,21 +569,23 @@ mod tests {
 
     fn compilation(compiled: bool, source_count: usize) -> compile::CompilationOutput {
         compile::CompilationOutput {
-            compiled,
-            incremental: false,
-            main_unit: kargo_compiler::unit::CompilationUnit {
+            units: vec![CompilationUnit {
                 name: "main".into(),
                 target: KotlinTarget::Jvm,
                 sources: vec![PathBuf::from("Main.kt"); source_count],
                 resource_dirs: vec![],
                 classpath: vec![],
-                output_dir: PathBuf::from("out"),
+                output_dir: PathBuf::from("out").join("main"),
                 java_target: "21".to_string(),
                 compiler_args: vec![],
                 is_test: false,
                 generated_sources: vec![],
                 processor_jars: vec![],
-            },
+            }],
+            outcomes: vec![compile::Done {
+                compiled,
+                incremental: false,
+            }],
         }
     }
 
@@ -555,19 +630,44 @@ mod tests {
     #[test]
     fn an_incremental_build_does_not_let_its_count_read_as_the_work() {
         assert_eq!(
-            work_done(true, 400, true),
+            work_done(&Work {
+                compiled: true,
+                sources: 400,
+                skipped: vec![],
+                incremental: true,
+            }),
             "400 source file(s), incremental",
             "the backend recompiles a subset it chooses, so the count is the unit's size and              the line has to say so"
         );
         assert_eq!(
-            work_done(true, 400, false),
+            work_done(&Work {
+                compiled: true,
+                sources: 400,
+                skipped: vec![],
+                incremental: false,
+            }),
             "400 source file(s)",
             "under the default backend the count is the work, and qualifying it would be noise"
         );
         assert_eq!(
-            work_done(false, 400, true),
+            work_done(&Work {
+                compiled: false,
+                sources: 0,
+                skipped: vec!["main"],
+                incremental: true,
+            }),
             "up-to-date",
             "a build that compiled nothing compiled nothing incrementally either"
+        );
+        assert_eq!(
+            work_done(&Work {
+                compiled: true,
+                sources: 3,
+                skipped: vec!["commonMain"],
+                incremental: false,
+            }),
+            "3 source file(s) (commonMain up-to-date)",
+            "a count alone would read as the whole project when only one source set changed"
         );
     }
 
@@ -577,7 +677,7 @@ mod tests {
         let ctx = context(tmp.path(), manifest(""));
         let jar = ctx.build_dir.join("output").join("demo-0.1.0.jar");
 
-        let result = result_of(ctx, Some(jar.clone()));
+        let result = result_of(ctx, vec![], Some(jar.clone()));
 
         assert_eq!(result.target, KotlinTarget::Jvm);
         assert_eq!(result.profile_name, "dev");
@@ -589,18 +689,34 @@ mod tests {
     }
 
     #[test]
-    fn a_build_with_nothing_to_package_still_reports_where_it_would_have_gone() {
+    fn a_build_with_nothing_to_package_reports_no_classes_to_read() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let ctx = context(tmp.path(), manifest(""));
+
+        let result = result_of(ctx, vec![], None);
+
+        assert!(
+            result.class_dirs().is_empty(),
+            "a build that described no unit compiled nothing, and `kargo test` must not put a \
+             directory that was never written on a classpath"
+        );
+        assert!(result.output_jar.is_none());
+    }
+
+    #[test]
+    fn the_result_carries_the_directory_each_unit_wrote_to() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let ctx = context(tmp.path(), manifest(""));
         let classes = ctx.classes_dir.clone();
+        let units = vec![fixture::main_unit(&ctx)];
 
-        let result = result_of(ctx, None);
+        let result = result_of(ctx, units, None);
 
         assert_eq!(
-            result.classes_dir, classes,
-            "the early exit hands back the same directories as the full path, or `kargo test` \
-             would look in the wrong place"
+            result.class_dirs(),
+            vec![classes.join("main")],
+            "`run` and `test` build a classpath from these, so a unit missing from them is code \
+             that does not load"
         );
-        assert!(result.output_jar.is_none());
     }
 }

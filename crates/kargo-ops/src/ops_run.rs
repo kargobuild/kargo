@@ -193,7 +193,11 @@ fn main_class(build: &BuildResult) -> miette::Result<String> {
 // Processor JARs are deliberately absent -- they exist to generate code, and
 // putting them here would load a compiler plugin into the program.
 fn runtime_classpath(build: &BuildResult) -> String {
-    let mut parts = vec![build.classes_dir.to_string_lossy().to_string()];
+    let mut parts: Vec<String> = build
+        .class_dirs()
+        .iter()
+        .map(|dir| dir.to_string_lossy().to_string())
+        .collect();
 
     let resources = build.build_dir.join("resources");
     if resources.is_dir() {
@@ -335,6 +339,23 @@ mod tests {
         built_with(root, main_class, "")
     }
 
+    /// The one main unit a single-target build leaves behind.
+    fn main_unit(output_dir: &Path) -> kargo_compiler::unit::CompilationUnit {
+        kargo_compiler::unit::CompilationUnit {
+            name: "main".into(),
+            target: KotlinTarget::Jvm,
+            sources: vec![],
+            resource_dirs: vec![],
+            classpath: vec![],
+            output_dir: output_dir.to_path_buf(),
+            java_target: "21".to_string(),
+            compiler_args: vec![],
+            is_test: false,
+            generated_sources: vec![],
+            processor_jars: vec![],
+        }
+    }
+
     /// The same, with extra manifest sections, so a test can declare the
     /// source sets whose directories the detection then has to search.
     fn built_with(root: &Path, main_class: Option<&str>, sections: &str) -> BuildResult {
@@ -351,7 +372,7 @@ mod tests {
             target: KotlinTarget::Jvm,
             profile_name: "dev".to_string(),
             build_dir: root.join("build"),
-            classes_dir: root.join("build").join("classes"),
+            main_units: vec![main_unit(&root.join("build").join("classes").join("main"))],
             output_jar: None,
             success: true,
             manifest,
@@ -521,7 +542,7 @@ mod tests {
         let classpath = runtime_classpath(&build);
 
         assert!(
-            classpath.starts_with(&build.classes_dir.to_string_lossy().to_string()),
+            classpath.starts_with(&build.class_dirs()[0].to_string_lossy().to_string()),
             "the program's own classes have to come first, or a dependency shadows them: {classpath}"
         );
     }

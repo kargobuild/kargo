@@ -8,20 +8,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
+use kargo_compiler::unit::CompilationUnit;
 use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
 use super::{discovery, Session};
 
 /// Run the tests, whichever way the project supports.
-pub(super) async fn run(
-    session: &Session<'_>,
-    unit: &kargo_compiler::unit::CompilationUnit,
-) -> miette::Result<ExitStatus> {
-    let classpath = run_classpath(session, unit);
+pub(super) async fn run(session: &Session<'_>, units: &[CompilationUnit]) -> miette::Result<ExitStatus> {
+    let classpath = run_classpath(session, units);
     match launcher_jar(session) {
-        Some(jar) => run_with_junit(session, &jar, &classpath).await,
-        None => run_each_main(session, unit, &classpath).await,
+        Some(jar) => run_with_junit(session, units, &jar, &classpath).await,
+        None => run_each_main(session, units, &classpath).await,
     }
 }
 
@@ -69,23 +67,30 @@ fn could_not_run(program: &str, cause: &impl std::fmt::Display) -> KargoError {
     }
 }
 
-fn run_classpath(session: &Session<'_>, unit: &kargo_compiler::unit::CompilationUnit) -> String {
-    let build = session.build;
-    let mut entries = vec![
-        session.test_classes_dir.to_string_lossy().to_string(),
-        build.classes_dir.to_string_lossy().to_string(),
-    ];
+// The test output first, then the resources, then everything the units
+// compiled against -- the main classes and the jars both. The compile
+// classpath already resolved those, so reusing it is what keeps the runtime
+// from re-deriving which jars a test needs.
+fn run_classpath(session: &Session<'_>, units: &[CompilationUnit]) -> String {
+    let mut entries: Vec<PathBuf> = units.iter().map(|unit| unit.output_dir.clone()).collect();
 
-    let resources = build.build_dir.join("resources");
+    let resources = session.build.build_dir.join("resources");
     if resources.is_dir() {
-        entries.push(resources.to_string_lossy().to_string());
+        entries.push(resources);
     }
 
-    // The compile classpath already resolved these, so reuse it rather than
-    // re-deriving which jars the runtime needs.
-    entries.extend(unit.classpath.iter().skip(1).map(|p| p.to_string_lossy().to_string()));
+    for unit in units {
+        entries.extend(unit.classpath.iter().cloned());
+    }
 
-    entries.join(if cfg!(windows) { ";" } else { ":" })
+    let mut seen = std::collections::HashSet::new();
+    entries.retain(|entry| seen.insert(entry.clone()));
+
+    entries
+        .iter()
+        .map(|entry| entry.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(if cfg!(windows) { ";" } else { ":" })
 }
 
 // One the project resolved itself is preferred over the pinned constant.
@@ -104,7 +109,12 @@ fn launcher_jar(session: &Session<'_>) -> Option<PathBuf> {
         .or_else(|| session.junit_standalone.clone())
 }
 
-async fn run_with_junit(session: &Session<'_>, jar: &Path, classpath: &str) -> miette::Result<ExitStatus> {
+async fn run_with_junit(
+    session: &Session<'_>,
+    units: &[CompilationUnit],
+    jar: &Path,
+    classpath: &str,
+) -> miette::Result<ExitStatus> {
     let mut cmd = session
         .java()
         .arg("-jar")
@@ -113,7 +123,7 @@ async fn run_with_junit(session: &Session<'_>, jar: &Path, classpath: &str) -> m
         .arg("--class-path")
         .arg(classpath);
 
-    for root in scanned_roots(session) {
+    for root in scanned_roots(session, units) {
         cmd = cmd.arg("--scan-class-path").arg(root.to_string_lossy().to_string());
     }
 
@@ -125,27 +135,29 @@ async fn run_with_junit(session: &Session<'_>, jar: &Path, classpath: &str) -> m
 }
 
 /// This build's own output. A missing root is left out: the launcher errors.
-fn scanned_roots(session: &Session<'_>) -> Vec<PathBuf> {
+fn scanned_roots(session: &Session<'_>, units: &[CompilationUnit]) -> Vec<PathBuf> {
     let build = session.build;
     let generated = build.build_dir.join("generated");
 
-    [
-        session.test_classes_dir.clone(),
-        build.classes_dir.clone(),
-        generated.join("ksp").join("classes"),
-        generated.join("kapt").join("classes"),
-    ]
-    .into_iter()
-    .filter(|root| root.is_dir())
-    .collect()
+    units
+        .iter()
+        .map(|unit| unit.output_dir.clone())
+        .chain(build.class_dirs())
+        .chain([
+            generated.join("ksp").join("classes"),
+            generated.join("kapt").join("classes"),
+        ])
+        .filter(|root| root.is_dir())
+        .collect()
 }
 
 async fn run_each_main(
     session: &Session<'_>,
-    unit: &kargo_compiler::unit::CompilationUnit,
+    units: &[CompilationUnit],
     classpath: &str,
 ) -> miette::Result<ExitStatus> {
-    let mains = discovery::detect_test_main_classes(&unit.sources, session.project_dir);
+    let sources: Vec<PathBuf> = units.iter().flat_map(|unit| unit.sources.clone()).collect();
+    let mains = discovery::detect_test_main_classes(&sources, session.project_dir);
     if mains.is_empty() {
         return Err(KargoError::NoTestsFound {
             message: "No runnable tests found".to_string(),
@@ -188,7 +200,7 @@ mod tests {
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
 
-        let err = run(&session, &unit(vec![], vec![]))
+        let err = run(&session, &unit(&session, vec![], vec![]))
             .await
             .expect_err("with no launcher and no entry point there is nothing to run");
 
@@ -203,14 +215,16 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let build = build_result(tmp.path(), vec![tmp.path().join("deps").join("spring-boot-test.jar")]);
         let session = session(tmp.path(), &build);
-        for dir in [&session.test_classes_dir, &build.classes_dir] {
+        let units = unit(&session, vec![], vec![]);
+        let main_classes = build.class_dirs().remove(0);
+        for dir in [&units[0].output_dir, &main_classes] {
             std::fs::create_dir_all(dir).expect("the temp dir is writable");
         }
 
-        let roots = scanned_roots(&session);
+        let roots = scanned_roots(&session, &units);
 
         assert!(
-            roots.contains(&session.test_classes_dir) && roots.contains(&build.classes_dir),
+            roots.contains(&units[0].output_dir) && roots.contains(&main_classes),
             "a test in either of the project's own outputs has to be found: {roots:?}"
         );
         assert!(
@@ -226,7 +240,7 @@ mod tests {
         let session = session(tmp.path(), &build);
 
         assert!(
-            scanned_roots(&session).is_empty(),
+            scanned_roots(&session, &unit(&session, vec![], vec![])).is_empty(),
             "the launcher takes a missing root as an error rather than as nothing to scan"
         );
     }
@@ -244,7 +258,7 @@ mod tests {
         let mut session = session(tmp.path(), &build);
         session.filter = Some("NoSuchTest");
 
-        let err = run_each_main(&session, &unit(vec![], vec![source]), "cp")
+        let err = run_each_main(&session, &unit(&session, vec![], vec![source]), "cp")
             .await
             .expect_err("a filter that matches nothing has run no tests");
 
@@ -265,7 +279,7 @@ mod tests {
 
         // The fixture's JDK home holds no `java`, so the spawn fails and the
         // error has to say which tool run was being attempted.
-        let err = run_with_junit(&session, &launcher, "cp")
+        let err = run_with_junit(&session, &unit(&session, vec![], vec![]), &launcher, "cp")
             .await
             .expect_err("there is no java under the temp dir");
 
@@ -286,7 +300,7 @@ mod tests {
 
         // Still fails to spawn, but exercising the filter branch is the point:
         // a filter dropped here would silently run the whole suite.
-        let err = run_with_junit(&session, &launcher, "cp")
+        let err = run_with_junit(&session, &unit(&session, vec![], vec![]), &launcher, "cp")
             .await
             .expect_err("there is no java under the temp dir");
 
@@ -360,7 +374,7 @@ mod tests {
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
 
-        let err = run_each_main(&session, &unit(vec![], vec![source]), "cp")
+        let err = run_each_main(&session, &unit(&session, vec![], vec![source]), "cp")
             .await
             .expect_err("there is no java under the temp dir");
 
@@ -374,20 +388,22 @@ mod tests {
         );
     }
 
-    fn unit(classpath: Vec<PathBuf>, sources: Vec<PathBuf>) -> kargo_compiler::unit::CompilationUnit {
-        kargo_compiler::unit::CompilationUnit {
+    /// The one test unit a single-target project compiles, writing where the
+    /// session says the `test` source set's classes go.
+    fn unit(session: &Session<'_>, classpath: Vec<PathBuf>, sources: Vec<PathBuf>) -> Vec<CompilationUnit> {
+        vec![CompilationUnit {
             name: "test".into(),
             target: kargo_core::target::KotlinTarget::Jvm,
             sources,
             resource_dirs: vec![],
             classpath,
-            output_dir: PathBuf::from("out"),
+            output_dir: session.test_classes_dir.join("test"),
             java_target: "21".to_string(),
             compiler_args: vec![],
             is_test: true,
             generated_sources: vec![],
             processor_jars: vec![],
-        }
+        }]
     }
 
     fn exited(code: c_int) -> ExitStatus {
@@ -411,17 +427,18 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
-        let unit = unit(vec![build.classes_dir.clone(), PathBuf::from("dep.jar")], vec![]);
+        let main_classes = build.class_dirs().remove(0);
+        let units = unit(&session, vec![main_classes.clone(), PathBuf::from("dep.jar")], vec![]);
 
-        let classpath = run_classpath(&session, &unit);
+        let classpath = run_classpath(&session, &units);
         let entries: Vec<&str> = classpath.split(if cfg!(windows) { ';' } else { ':' }).collect();
 
         assert_eq!(
             entries[0],
-            session.test_classes_dir.to_string_lossy(),
+            units[0].output_dir.to_string_lossy(),
             "a test class must shadow a main class of the same name, so it comes first"
         );
-        assert_eq!(entries[1], build.classes_dir.to_string_lossy());
+        assert_eq!(entries[1], main_classes.to_string_lossy());
     }
 
     #[test]
@@ -429,9 +446,9 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
-        let unit = unit(vec![build.classes_dir.clone(), PathBuf::from("junit.jar")], vec![]);
+        let units = unit(&session, vec![PathBuf::from("junit.jar")], vec![]);
 
-        let classpath = run_classpath(&session, &unit);
+        let classpath = run_classpath(&session, &units);
 
         assert!(
             classpath.contains("junit.jar"),
@@ -444,11 +461,11 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
-        let unit = unit(vec![build.classes_dir.clone()], vec![]);
+        let units = unit(&session, build.class_dirs(), vec![]);
 
-        let without = run_classpath(&session, &unit);
+        let without = run_classpath(&session, &units);
         std::fs::create_dir_all(build.build_dir.join("resources")).expect("the temp dir is writable");
-        let with = run_classpath(&session, &unit);
+        let with = run_classpath(&session, &units);
 
         assert!(
             !without.contains("resources"),
@@ -516,7 +533,7 @@ mod tests {
         let build = build_result(tmp.path(), vec![]);
         let session = session(tmp.path(), &build);
 
-        let err = run_each_main(&session, &unit(vec![], vec![]), "cp")
+        let err = run_each_main(&session, &unit(&session, vec![], vec![]), "cp")
             .await
             .expect_err("a project with no tests and no launcher cannot run anything");
 
