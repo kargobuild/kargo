@@ -5,8 +5,11 @@
 //! order to compile in, and [`crate::job_queue`] runs that order several units
 //! at a time.
 //!
-//! Code generation is not a node. KSP and KAPT write sources that a unit is
-//! assembled from, so they have already finished by the time there is a graph.
+//! Code generation is a prerequisite rather than a node. KSP, KAPT and
+//! `BuildConfig` write sources a unit is assembled *from*, so a graph cannot be
+//! described until they are on disk, and a node for them would be one with no
+//! work left to schedule. What enforces the ordering is the caller's own types:
+//! `ops_build` can only reach this with what its preparation step returned.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};

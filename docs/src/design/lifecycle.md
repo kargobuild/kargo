@@ -10,9 +10,9 @@ graph TD
     LOAD["1 · Load manifest"] --> VARIANTS["2 · Resolve variants"]
     VARIANTS --> RESOLVE["3 · Resolve dependencies"]
     RESOLVE --> FETCH["4 · Fetch artifacts"]
-    FETCH --> PLAN["5 · Plan the unit graph"]
-    PLAN --> CODEGEN["6 · Generate code"]
-    CODEGEN --> COMPILE["7 · Compile"]
+    FETCH --> CODEGEN["5 · Generate code"]
+    CODEGEN --> PLAN["6 · Plan the unit graph"]
+    PLAN --> COMPILE["7 · Compile"]
     COMPILE --> PACKAGE["8 · Package"]
 ```
 
@@ -46,7 +46,17 @@ Download whatever the lockfile names and is not already in `~/.kargo/cache/`,
 verifying checksums. `--offline` skips the network and fails if anything is
 missing.
 
-## 5. Plan the unit graph
+## 5. Generate code
+
+`BuildConfig` from `[build-config]` and flavors, then [KSP and
+KAPT](../guide/manifest.md#annotation-processing) processors.
+
+Before the graph rather than after it, because the generated sources are part
+of what a unit compiles: a unit cannot be described, let alone fingerprinted,
+until they are on disk. That is also why generated code takes part in
+incremental builds correctly.
+
+## 6. Plan the unit graph
 
 Discover [source sets](../reference/source-sets.md) from the project layout and
 build a graph of [compilation units](../reference/glossary.md#compilation-unit).
@@ -60,13 +70,6 @@ built.
 Each unit is then fingerprinted — source hashes, dependency set, compiler
 arguments, compiler version, target — and units whose fingerprint is unchanged
 are dropped from the plan. See [Incremental Compilation](incremental.md).
-
-## 6. Generate code
-
-`BuildConfig` from `[build-config]` and flavors, then [KSP and
-KAPT](../guide/manifest.md#annotation-processing) processors. Generated sources
-are added to their units and included in the fingerprint, so generated code
-participates in incremental builds correctly.
 
 ## 7. Compile
 

@@ -118,9 +118,13 @@ fn units_that_nothing_orders_compile_at_the_same_time() {
     let peak = AtomicUsize::new(0);
 
     job_queue::run(&plan, 3, |_| {
-        started.fetch_add(1, Ordering::SeqCst);
         let now = live.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
+        // Published last, so a unit that is counted as started has already
+        // been counted as live: the other units stop waiting on this number,
+        // and one of them finishing before this one was measured would read as
+        // a queue that never overlapped them.
+        started.fetch_add(1, Ordering::SeqCst);
         wait_for(&started, 3);
         live.fetch_sub(1, Ordering::SeqCst);
         Ok(())
@@ -143,9 +147,13 @@ fn no_more_than_jobs_units_compile_at_once() {
     let peak = AtomicUsize::new(0);
 
     job_queue::run(&plan, 2, |_| {
-        started.fetch_add(1, Ordering::SeqCst);
         let now = live.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
+        // Published last, so a unit that is counted as started has already
+        // been counted as live: the other units stop waiting on this number,
+        // and one of them finishing before this one was measured would read as
+        // a queue that never overlapped them.
+        started.fetch_add(1, Ordering::SeqCst);
         wait_for(&started, 2);
         live.fetch_sub(1, Ordering::SeqCst);
         Ok(())
@@ -254,6 +262,43 @@ fn a_failure_stops_independent_units_that_had_not_started() {
     assert!(
         report.contains("first"),
         "one report has to be the build's answer, and it is the first failure: {report}"
+    );
+}
+
+/// A unit that panics has to reach the caller as a panic rather than as a hang.
+///
+/// The worker that took `root` unwinds without reporting it, and the one
+/// waiting for what `root` would have unlocked is inside a `Condvar`: nothing
+/// wakes it, the scope cannot join it, and the build stops for good. The guard
+/// in `work` is what gives the unit back on the way out.
+///
+/// Run in a thread of its own so the harness is not the one catching it, and
+/// joined with a deadline so a regression fails the test instead of hanging the
+/// whole target.
+#[test]
+fn a_unit_that_panics_does_not_leave_the_queue_waiting() {
+    let (done, finished) = std::sync::mpsc::channel();
+    let panics = std::thread::spawn(move || {
+        let outcome = std::panic::catch_unwind(|| {
+            // `child` waits for `root`, so the second worker has nothing to
+            // take once `aside` is done and goes to sleep on the condvar.
+            let plan = plan_of(&["root", "child", "aside"], &[("root", "child")]);
+            job_queue::run(&plan, 2, |unit| match unit.name.as_str() {
+                "root" => panic!("the fingerprint could not be taken"),
+                _ => Ok(()),
+            })
+        });
+        let _ = done.send(outcome.is_err());
+    });
+
+    let panicked = finished
+        .recv_timeout(HANDSHAKE)
+        .expect("the queue has to come back, as a panic or at all");
+    let _ = panics.join();
+
+    assert!(
+        panicked,
+        "a unit that panics must still reach the caller as a panic; it was swallowed"
     );
 }
 

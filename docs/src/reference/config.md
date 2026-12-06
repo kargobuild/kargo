@@ -61,9 +61,12 @@ this many. A unit never starts before the units whose output it compiles
 against have finished, so the limit is a ceiling rather than a target: raising
 it does not overlap work that is genuinely ordered.
 
-A single-target project has one source set per build, so there is nothing to
-overlap and the number changes nothing. The wins are in multiplatform projects
-and in `kargo test`, which compiles its test source sets the same way.
+A build with one source set has one unit, so there is nothing to overlap and
+the number changes nothing. What decides that is the source sets a project has
+rather than the targets it declares: a plain `src/main/kotlin` project is one
+unit however many targets it builds for, while a project that declares a second
+source root, or lays out a multiplatform hierarchy, has several. `kargo test`
+compiles its test source sets the same way.
 
 What it does not do is split one compile across cores. The only parallelism the
 Kotlin compiler offers inside a single invocation is `-Xbackend-threads`, and

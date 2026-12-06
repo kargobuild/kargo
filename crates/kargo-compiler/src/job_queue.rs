@@ -95,8 +95,19 @@ impl<T: Send> Queue<T> {
         F: Fn(&CompilationUnit) -> miette::Result<T>,
     {
         while let Some(at) = self.next() {
-            let outcome = compile(&plan.units()[at]);
-            self.finished(plan, at, outcome);
+            // Reported through a guard rather than directly, so that a unit
+            // which panics still gives its place back and wakes the others.
+            // Without it a panic leaves `running` standing and every other
+            // worker waiting on a unit that will never report, which turns a
+            // crash into a hang -- including for the thread that panicked,
+            // since the scope cannot join what is still waiting.
+            let mut dispatched = Dispatched {
+                queue: self,
+                plan,
+                at,
+                outcome: None,
+            };
+            dispatched.outcome = Some(compile(&plan.units()[at]));
         }
     }
 
@@ -120,19 +131,26 @@ impl<T: Send> Queue<T> {
         }
     }
 
-    fn finished(&self, plan: &Plan, at: usize, outcome: miette::Result<T>) {
+    // `None` is a unit that unwound without an outcome. The panic itself is
+    // carried out of `run` by the scope, so nothing has to be reported; what
+    // matters is that the queue stops handing out work and the other workers
+    // wake up to notice.
+    fn finished(&self, plan: &Plan, at: usize, outcome: Option<miette::Result<T>>) {
         let Ok(mut state) = self.state.lock() else { return };
 
         state.running -= 1;
         match outcome {
-            Ok(produced) => {
+            Some(Ok(produced)) => {
                 state.produced[at] = Some(produced);
                 state.release(plan, at);
             }
             // Kept rather than overwritten: the build reports the first unit
             // that failed, not the last one to drain.
-            Err(report) => {
+            Some(Err(report)) => {
                 state.failed.get_or_insert(report);
+            }
+            None => {
+                state.failed.get_or_insert_with(|| panicked().into());
             }
         }
         self.unlocked.notify_all();
@@ -151,6 +169,23 @@ impl<T: Send> Queue<T> {
             .into_iter()
             .collect::<Option<Vec<T>>>()
             .ok_or_else(|| abandoned().into())
+    }
+}
+
+/// A unit this worker has taken and not yet reported.
+///
+/// Its `Drop` is what reports it, so the queue hears about the unit whichever
+/// way the worker leaves the compile.
+struct Dispatched<'a, T: Send> {
+    queue: &'a Queue<T>,
+    plan: &'a Plan,
+    at: usize,
+    outcome: Option<miette::Result<T>>,
+}
+
+impl<T: Send> Drop for Dispatched<'_, T> {
+    fn drop(&mut self) {
+        self.queue.finished(self.plan, self.at, self.outcome.take());
     }
 }
 
@@ -176,5 +211,13 @@ impl<T> State<T> {
 fn abandoned() -> KargoError {
     KargoError::Compilation {
         message: "a compilation unit was abandoned before it reported an outcome".to_string(),
+    }
+}
+
+// Recorded so the queue stops dispatching; the panic is what the caller
+// actually sees, raised again when the scope joins the worker that took it.
+fn panicked() -> KargoError {
+    KargoError::Compilation {
+        message: "a compilation unit panicked".to_string(),
     }
 }

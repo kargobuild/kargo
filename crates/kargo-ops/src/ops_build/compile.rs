@@ -557,6 +557,44 @@ mod tests {
         );
     }
 
+    /// Code generation is a prerequisite of the plan rather than a node in it.
+    ///
+    /// A unit is described partly *from* what KSP, KAPT and `BuildConfig`
+    /// wrote, so there is no graph to put them in until they are on disk --
+    /// and `plan` cannot be reached without them, because the `Phase` it takes
+    /// is borrowed from what `prepare` returns. This is that ordering seen from
+    /// the other end: the planned units carry the generated sources.
+    #[test]
+    fn the_planned_units_carry_what_code_generation_wrote() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let mut ctx = fixture::context(tmp.path(), fixture::manifest(""));
+        fixture::main_chain(&mut ctx, &["commonMain", "jvmMain"]);
+        let generated = ctx.generated_dir.join("BuildConfig.kt");
+        write(&generated, "object BuildConfig");
+        let cache = kargo_maven::cache::LocalCache::new(tmp.path());
+        let opts = crate::ops_build::BuildOptions::default();
+        let sources = vec![
+            fixture::source_set("commonMain", vec![tmp.path().join("Common.kt")]),
+            fixture::source_set("jvmMain", vec![tmp.path().join("Jvm.kt")]),
+        ];
+        let phase = Phase {
+            main_sources: &sources,
+            ..fixture::phase(&ctx, &cache, &opts)
+        };
+
+        let planned = plan(phase).expect("the chain is acyclic");
+
+        assert!(
+            planned
+                .units()
+                .first()
+                .is_some_and(|unit| unit.sources.contains(&generated)),
+            "a plan made before code generation would compile units that cannot resolve \
+             BuildConfig, and would fingerprint them without it: {:?}",
+            planned.units().first().map(|unit| &unit.sources)
+        );
+    }
+
     #[test]
     fn two_source_sets_beside_each_other_are_planned_with_nothing_between_them() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");

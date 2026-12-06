@@ -10,7 +10,7 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use console::{Emoji, Style};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -108,9 +108,25 @@ pub fn clear_before_next_line() {
     PENDING_CLEAR.store(true, Ordering::Relaxed);
 }
 
-// Called by every path that writes to stderr, past the point where it has
-// decided it is going to write: a line suppressed by `-q` must leave the
-// request standing for the next line that is not.
+// One writer at a time. A concurrent build has several compilations reporting
+// at once, and a deferred clear has to happen immediately before the line that
+// replaces what it wiped: unserialised, another unit's output can land in
+// between and be erased by a clear it did not ask for.
+static STREAM: Mutex<()> = Mutex::new(());
+
+// Every line Kargo writes to stderr goes through here, past the point where the
+// caller has decided it is going to write: a line suppressed by `-q` must leave
+// the clear request standing for the next line that is not.
+//
+// A poisoned lock is taken as it is. Output is not worth failing a command
+// over, and the writes it guards are each one `writeln!`, so the stream is
+// never left half a line.
+fn to_stderr(write: impl FnOnce(&mut dyn Write)) {
+    let _stream = STREAM.lock().unwrap_or_else(PoisonError::into_inner);
+    clear_if_pending();
+    write(&mut std::io::stderr());
+}
+
 fn clear_if_pending() {
     let stderr = console::Term::stderr();
     if clears_screen(take(&PENDING_CLEAR), stderr.is_term()) {
@@ -171,8 +187,8 @@ fn emit(level: Level, glyph: &str, label: &str, message: &str, style: &Style) {
     if !visible(level, verbosity()) {
         return;
     }
-    clear_if_pending();
-    let _ = writeln!(std::io::stderr(), "{}", render(glyph, label, message, style));
+    let line = render(glyph, label, message, style);
+    to_stderr(|out| drop(writeln!(out, "{line}")));
 }
 
 fn action_style() -> Style {
@@ -238,14 +254,9 @@ fn continuation(level: Level, message: &str) {
     if !visible(level, verbosity()) {
         return;
     }
-    clear_if_pending();
-    let _ = writeln!(
-        std::io::stderr(),
-        "{:indent$}{}",
-        "",
-        Style::new().dim().for_stderr().apply_to(message),
-        indent = continuation_indent()
-    );
+    let styled = Style::new().dim().for_stderr().apply_to(message).to_string();
+    let indent = continuation_indent();
+    to_stderr(|out| drop(writeln!(out, "{:indent$}{styled}", "")));
 }
 
 /// Print a continuation line under the preceding status line.
@@ -258,8 +269,7 @@ pub fn blank() {
     if !visible(Level::Normal, verbosity()) {
         return;
     }
-    clear_if_pending();
-    let _ = writeln!(std::io::stderr());
+    to_stderr(|out| drop(writeln!(out)));
 }
 
 /// Like [`note`], but shown only under `-v`.
@@ -281,8 +291,7 @@ pub fn data(line: &str) {
 /// editors and CI annotators parse and the label column would break. Shown
 /// even when quiet: a diagnostic is the reason the command was run.
 pub fn diagnostic(line: &str) {
-    clear_if_pending();
-    let _ = writeln!(std::io::stderr(), "{line}");
+    to_stderr(|out| drop(writeln!(out, "{line}")));
 }
 
 /// Print one unit's diagnostics as a single block.
@@ -293,8 +302,8 @@ pub fn diagnostics(lines: &[String]) {
     if lines.is_empty() {
         return;
     }
-    clear_if_pending();
-    let _ = writeln!(std::io::stderr(), "{}", lines.join("\n"));
+    let block = lines.join("\n");
+    to_stderr(|out| drop(writeln!(out, "{block}")));
 }
 
 /// Relay a child process's captured stdout verbatim, without a trailing
@@ -312,8 +321,7 @@ pub fn relay_stdout(text: &str) {
 
 /// Relay a child process's captured stderr verbatim. See [`relay_stdout`].
 pub fn relay_stderr(text: &str) {
-    clear_if_pending();
-    let _ = write!(std::io::stderr(), "{text}");
+    to_stderr(|out| drop(write!(out, "{text}")));
 }
 
 /// Compile a progress template into a style, falling back to the default.
@@ -338,7 +346,9 @@ pub fn spinner(message: &str) -> ProgressBar {
         return ProgressBar::hidden();
     }
 
-    clear_if_pending();
+    // Nothing is written here: the bar draws itself. The clear still has to be
+    // consumed, and under the same lock as every other write.
+    to_stderr(|_| {});
     let pb = ProgressBar::new_spinner();
     pb.set_style(progress_style("{spinner:.green} {msg}"));
     pb.set_message(message.to_string());
@@ -372,7 +382,7 @@ pub fn progress_bar(len: u64, message: &str) -> ProgressBar {
         return ProgressBar::hidden();
     }
 
-    clear_if_pending();
+    to_stderr(|_| {});
     let pb = ProgressBar::new(len);
     pb.set_style(progress_style("{msg} [{bar:40.cyan/blue}] {pos}/{len} ({eta})").progress_chars("=> "));
     pb.set_message(message.to_string());

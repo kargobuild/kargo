@@ -1,6 +1,6 @@
 # Incremental Compilation
 
-> **Status:** 🟢 Skipping whole units, the local build cache, and recompiling only what changed inside a unit all work. One unit is compiled per source set, each with its own fingerprint and cache entry. ⚪ Nothing is compiled in parallel: the units compile in chain order on one thread.
+> **Status:** 🟢 Skipping whole units, the local build cache, and recompiling only what changed inside a unit all work. One unit is compiled per source set, each with its own fingerprint and cache entry, and units that nothing orders compile at the same time up to `[build] jobs` of them. ⚪ Nothing is compiled in parallel inside one unit.
 
 Why a second `kargo build` finishes in milliseconds.
 
