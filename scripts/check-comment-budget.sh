@@ -1,22 +1,22 @@
 #!/bin/sh
-# Fails when a Rust file carries more comment lines than its code can justify.
+# Fails when a Rust file carries more narration than its code can justify.
 #
-# Prose in comments was the one thing review kept rejecting and the one thing no
-# gate measured. The ratio is the measure: past LIMIT comment lines per hundred
-# code lines a file is a document with code in it. `# Errors`, `# Panics` and
-# `# Safety` headers are not counted, because clippy requires them, and files
-# under FLOOR code lines are skipped, because a module-doc stub is all comment
-# by design.
+# Counts `//` and `//!` -- the prose a reader did not ask for -- per hundred
+# code lines, and fails past LIMIT. `///` is not counted: `missing_docs` requires
+# one on every public item, so a data module would fail for documentation the
+# compiler demands. `# Errors`, `# Panics` and `# Safety` headers are not
+# counted either, for the same reason, and files under FLOOR code lines are
+# skipped, because a module-doc stub is all comment by design.
 #
-# Files already over when the gate landed are listed in comment-budget-baseline
-# and may stay over, but must not grow; a line whose file now fits must go.
+# Files over the limit are listed in comment-budget-baseline and may stay over
+# but must not grow; a line whose file now fits must go.
 #
 #   check-comment-budget.sh              # gate
 #   check-comment-budget.sh --list       # every file, worst ratio first
 #   check-comment-budget.sh <path>...    # just these files
 set -u
 
-LIMIT=40
+LIMIT=20
 FLOOR=40
 BASELINE="$(dirname "$0")/comment-budget-baseline"
 LIST=0
@@ -31,8 +31,9 @@ esac
 
 measure() {
     awk -v floor="$FLOOR" '
-        /^[[:space:]]*\/\/\/?[[:space:]]*#[[:space:]]*(Errors|Panics|Safety)/ { next }
-        /^[[:space:]]*\/\/\/?[[:space:]]*$/ { next }
+        /^[[:space:]]*\/\/[\/!]?[[:space:]]*#[[:space:]]*(Errors|Panics|Safety)/ { next }
+        /^[[:space:]]*\/\/[\/!]?[[:space:]]*$/ { next }
+        /^[[:space:]]*\/\/\// { next }
         /^[[:space:]]*\/\// { comments++; next }
         /[^[:space:]]/ { code++ }
         END {
