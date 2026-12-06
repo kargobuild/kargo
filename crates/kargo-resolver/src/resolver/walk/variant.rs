@@ -9,10 +9,11 @@
 
 use std::collections::BTreeMap;
 
+use kargo_core::lockfile::Selection;
 use kargo_core::target::KotlinTarget;
 use kargo_maven::module::{Criteria, Module};
 
-use super::super::request::QueueEntry;
+use super::super::request::{QueueEntry, Request};
 use super::Walk;
 
 // Only so a module whose variants point back at it cannot spin.
@@ -97,7 +98,10 @@ impl Placement {
             parent_key: from.parent_key.clone(),
             exclusions: from.exclusions.clone(),
             targets: self.targets.clone(),
-            variants: self.variants.clone(),
+            selection: Some(Selection {
+                from: from.coord_key(),
+                variants: self.variants.clone(),
+            }),
             hops: from.hops + 1,
         }
     }
@@ -110,12 +114,19 @@ impl Walk<'_> {
         let Some(module) = self.modules.get(&entry.coord_key()) else {
             return Some(entry);
         };
+        // Accepting the coordinate here instead would put whatever the chain
+        // last pointed at into the graph without ever asking whether this
+        // target can consume it. Absent or unusable metadata is the POM
+        // fallback; a chain this long is a broken publication.
         if entry.hops >= MAX_REDIRECTS {
-            tracing::warn!(
-                "{} is the {MAX_REDIRECTS}th variant redirect from one dependency; stopping here",
-                entry.coord_key()
+            self.failure = Some(
+                kargo_util::errors::KargoError::VariantRedirects {
+                    coordinate: entry.coord_key(),
+                    limit: MAX_REDIRECTS,
+                }
+                .into(),
             );
-            return Some(entry);
+            return None;
         }
 
         let placements = match placements(module, &entry) {
@@ -135,23 +146,46 @@ impl Walk<'_> {
                 stays = Some(placement.targets);
                 continue;
             }
-            let redirected = placement.entry(&entry);
+            let mut redirected = placement.entry(&entry);
             if self.direct_keys.contains(&entry.key()) {
                 self.direct_keys.insert(redirected.key());
             }
+            self.mediate(&mut redirected);
             self.queue.push_front(redirected);
         }
 
         stays.map(|targets| entry.narrowed_to(targets))
     }
 
-    // Nearest-wins keeps one node per coordinate, so the second path to a
-    // dependency two platforms share adds its targets rather than losing them.
-    pub(super) fn also_reached_for(&mut self, entry: &QueueEntry, key: &str) {
-        let reached = self.narrowed_targets(entry);
-        if let Some(node) = self.graph.find(key) {
-            self.graph.merge_targets(node, reached);
+    // A redirect names a coordinate of its own, so what `Kargo.lock` pinned for
+    // it and the Kotlin release everything aligns to both still have a say --
+    // the same say they would have had if a POM had named it.
+    fn mediate(&mut self, redirected: &mut QueueEntry) {
+        let key = redirected.key();
+        let (resolved, overridden) = self.answer(&key, &redirected.group, &redirected.version);
+        if resolved == redirected.version {
+            return;
         }
+
+        let request = Request {
+            group: redirected.group.clone(),
+            artifact: redirected.artifact.clone(),
+            declared: redirected.version.clone(),
+            resolved: resolved.clone(),
+            overridden,
+        };
+        redirected.version = resolved;
+        self.record_override(&request);
+    }
+
+    // Whether this path needs the placed node for anything it was not already
+    // recorded as covering.
+    pub(super) fn also_reached_for(&mut self, entry: &QueueEntry, node: petgraph::graph::NodeIndex) -> bool {
+        let reach = crate::graph::Reach {
+            targets: self.narrowed_targets(entry),
+            selection: entry.selection.clone(),
+        };
+        self.graph.merge_reach(node, reach)
     }
 
     // Empty means every target, which is what the lockfile omits the field for.

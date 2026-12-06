@@ -5,9 +5,10 @@
 //! algorithm itself.
 
 mod request;
+mod reuse;
 mod walk;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kargo_core::dependency::{Dependency, MavenCoordinate};
 use kargo_core::lockfile::Lockfile;
@@ -61,9 +62,9 @@ pub struct ResolvedArtifact {
     /// The targets that need it, when variant selection narrowed it to some
     /// of them. Empty means all of them.
     pub targets: Vec<String>,
-    /// The Gradle Module Metadata variant each of those targets chose, by
-    /// target name. Empty unless that metadata is what named this coordinate.
-    pub variants: BTreeMap<String, String>,
+    /// What variant selection decided, where it is what named this
+    /// coordinate.
+    pub selection: Option<kargo_core::lockfile::Selection>,
 }
 
 /// A reference to a dependency within a resolved artifact.
@@ -118,13 +119,13 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
         scope: "compile".to_string(),
         packaging: kargo_maven::repository::JAR_PACKAGING.to_string(),
         targets: Vec::new(),
-        variants: BTreeMap::new(),
+        selection: None,
     };
 
     let targets = declared_targets(manifest);
     let mut walk = walk::Walk::new(
         root,
-        reusable_locked_versions(&direct, request.lockfile),
+        reuse::locked_versions(&direct, request.lockfile),
         walk::Repos {
             client: request.client,
             repos: request.repos,
@@ -169,38 +170,57 @@ fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
 
 // `ksp` and `kapt` are build-time only and are kept off the runtime classpath
 // downstream, which is why they carry their own scope rather than `compile`.
-fn collect_direct_deps(manifest: &Manifest) -> Vec<(MavenCoordinate, String)> {
+fn collect_direct_deps(manifest: &Manifest) -> Vec<Declared> {
     let mut direct = Vec::new();
-    let mut take = |deps: &BTreeMap<String, Dependency>, scope: &str| {
+    let mut take = |deps: &BTreeMap<String, Dependency>, scope: &str, only: Option<KotlinTarget>| {
         for (name, dep) in deps {
             if let Some(coord) = resolve_dep_coordinate(dep, name, manifest) {
-                direct.push((coord, scope.to_string()));
+                direct.push(Declared {
+                    coord,
+                    scope: scope.to_string(),
+                    only,
+                });
             }
         }
     };
 
-    take(&manifest.dependencies, "compile");
-    take(&manifest.dev_dependencies, "test");
-    for target in manifest.target.values() {
-        take(&target.dependencies, "compile");
+    take(&manifest.dependencies, "compile", None);
+    take(&manifest.dev_dependencies, "test", None);
+    // `[target.<name>.dependencies]` is one target's dependency, so resolving
+    // it for the others asks a library that never published for them for a
+    // variant it does not have.
+    for (name, target) in &manifest.target {
+        take(&target.dependencies, "compile", KotlinTarget::parse(name));
     }
-    take(&manifest.ksp, "ksp");
-    take(&manifest.kapt, "kapt");
+    take(&manifest.ksp, "ksp", None);
+    take(&manifest.kapt, "kapt", None);
 
     direct
 }
 
-// A direct dependency whose manifest version moved invalidates its whole
-// subtree, so those keys are dropped from the index rather than reused.
-fn reusable_locked_versions(
-    direct: &[(MavenCoordinate, String)],
-    lockfile: Option<&Lockfile>,
-) -> HashMap<String, String> {
-    let stale = compute_stale_keys(direct, lockfile);
-    build_lock_index(lockfile)
-        .into_iter()
-        .filter(|(key, _)| !stale.contains(key))
-        .collect()
+/// One of the manifest's own dependency declarations.
+pub(crate) struct Declared {
+    /// The coordinate it names.
+    coord: MavenCoordinate,
+    /// The scope it was declared in.
+    scope: String,
+    /// The one target that declared it, for a `[target.<name>.dependencies]`
+    /// entry. `None` means every target the project has.
+    only: Option<KotlinTarget>,
+}
+
+impl Declared {
+    pub(crate) fn coordinate(&self) -> &MavenCoordinate {
+        &self.coord
+    }
+
+    pub(crate) fn scope(&self) -> &str {
+        &self.scope
+    }
+
+    pub(crate) fn only(&self) -> Option<KotlinTarget> {
+        self.only
+    }
 }
 
 fn resolve_dep_coordinate(dep: &Dependency, _name: &str, manifest: &Manifest) -> Option<MavenCoordinate> {
@@ -226,68 +246,6 @@ fn resolve_dep_coordinate(dep: &Dependency, _name: &str, manifest: &Manifest) ->
             })
         }
     }
-}
-
-// Over the dependencies only: a tool jar is in the file but in no dependency
-// graph, so pinning a resolution against one would answer a question nothing
-// asked.
-fn build_lock_index(lockfile: Option<&Lockfile>) -> HashMap<String, String> {
-    let mut index = HashMap::new();
-    if let Some(lf) = lockfile {
-        for pkg in lf.dependencies() {
-            index.insert(format!("{}:{}", pkg.group, pkg.name), pkg.version.clone());
-        }
-    }
-    index
-}
-
-// A changed direct dependency invalidates its entire transitive subtree, so the
-// walk starts from the changed keys and collects everything below them. Those
-// entries have to be re-resolved from POMs rather than pinned from the
-// lockfile.
-fn compute_stale_keys(direct_deps: &[(MavenCoordinate, String)], lockfile: Option<&Lockfile>) -> HashSet<String> {
-    let mut stale = HashSet::new();
-    let lf = match lockfile {
-        Some(lf) => lf,
-        None => return stale,
-    };
-
-    let mut children: HashMap<String, Vec<String>> = HashMap::new();
-    for pkg in lf.dependencies() {
-        let key = format!("{}:{}", pkg.group, pkg.name);
-        let deps: Vec<String> = pkg
-            .dependencies
-            .iter()
-            .map(|d| format!("{}:{}", d.group, d.name))
-            .collect();
-        children.insert(key, deps);
-    }
-
-    let mut changed_direct_deps: Vec<String> = Vec::new();
-    for (coord, _) in direct_deps {
-        let key = format!("{}:{}", coord.group_id, coord.artifact_id);
-        let locked_ver = lf.locked_version(&coord.group_id, &coord.artifact_id);
-        match locked_ver {
-            Some(v) if v == coord.version => {} // unchanged
-            _ => changed_direct_deps.push(key), // changed or new
-        }
-    }
-
-    let mut visit_queue: VecDeque<String> = changed_direct_deps.into_iter().collect();
-    while let Some(key) = visit_queue.pop_front() {
-        if !stale.insert(key.clone()) {
-            continue;
-        }
-        if let Some(deps) = children.get(&key) {
-            for dep in deps {
-                if !stale.contains(dep) {
-                    visit_queue.push_back(dep.clone());
-                }
-            }
-        }
-    }
-
-    stale
 }
 
 // Maven's own propagation rules, plus one of Kargo's: the processor scopes
@@ -356,7 +314,7 @@ fn build_artifact_list(graph: &Graph) -> Vec<ResolvedArtifact> {
             checksum: None,
             dependencies: deps,
             targets: node.targets.clone(),
-            variants: node.variants.clone(),
+            selection: node.selection.clone(),
         });
     }
 
@@ -407,69 +365,11 @@ kotlin = "2.3.0"
         assert_eq!(coord.version, "1.8.0");
     }
 
-    #[test]
-    fn lock_index_lookup() {
-        let lockfile = Lockfile {
-            package: vec![kargo_core::lockfile::LockedPackage {
-                name: "kotlinx-coroutines-core".to_string(),
-                group: "org.jetbrains.kotlinx".to_string(),
-                version: "1.8.0".to_string(),
-                checksum: None,
-                source: None,
-                scope: None,
-                targets: vec![],
-                packaging: None,
-                dependencies: vec![],
-                variants: Default::default(),
-            }],
-        };
-        let idx = build_lock_index(Some(&lockfile));
-        assert_eq!(
-            idx.get("org.jetbrains.kotlinx:kotlinx-coroutines-core"),
-            Some(&"1.8.0".to_string())
-        );
-    }
-
     fn manifest(body: &str) -> Manifest {
         Manifest::parse_toml(&format!(
             "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkotlin = \"2.3.0\"\n{body}"
         ))
         .expect("the test manifest is valid TOML")
-    }
-
-    fn locked(
-        group: &str,
-        name: &str,
-        version: &str,
-        deps: &[(&str, &str, &str)],
-    ) -> kargo_core::lockfile::LockedPackage {
-        kargo_core::lockfile::LockedPackage {
-            name: name.to_string(),
-            group: group.to_string(),
-            version: version.to_string(),
-            checksum: None,
-            source: None,
-            scope: None,
-            targets: vec![],
-            packaging: None,
-            dependencies: deps
-                .iter()
-                .map(|(g, a, v)| kargo_core::lockfile::LockedDependencyRef {
-                    group: g.to_string(),
-                    name: a.to_string(),
-                    version: v.to_string(),
-                })
-                .collect(),
-            variants: Default::default(),
-        }
-    }
-
-    fn coord(group: &str, artifact: &str, version: &str) -> MavenCoordinate {
-        MavenCoordinate {
-            group_id: group.to_string(),
-            artifact_id: artifact.to_string(),
-            version: version.to_string(),
-        }
     }
 
     #[test]
@@ -605,91 +505,5 @@ kotlin = "2.3.0"
     #[test]
     fn an_unrecognised_scope_pair_falls_back_to_compile() {
         assert_eq!(propagate_scope("system", "import"), "compile");
-    }
-
-    #[test]
-    fn nothing_is_stale_without_a_lockfile() {
-        let stale = compute_stale_keys(&[(coord("com.example", "lib", "2.0.0"), "compile".into())], None);
-
-        assert!(stale.is_empty(), "with nothing pinned there is nothing to invalidate");
-    }
-
-    #[test]
-    fn a_direct_dependency_at_its_locked_version_is_not_stale() {
-        let lockfile = Lockfile {
-            package: vec![locked("com.example", "lib", "1.0.0", &[])],
-        };
-
-        let stale = compute_stale_keys(
-            &[(coord("com.example", "lib", "1.0.0"), "compile".into())],
-            Some(&lockfile),
-        );
-
-        assert!(
-            stale.is_empty(),
-            "an unchanged dependency can be pinned straight from the lockfile"
-        );
-    }
-
-    #[test]
-    fn a_changed_direct_dependency_invalidates_its_whole_subtree() {
-        let lockfile = Lockfile {
-            package: vec![
-                locked("com.example", "lib", "1.0.0", &[("com.example", "mid", "1.0.0")]),
-                locked("com.example", "mid", "1.0.0", &[("com.example", "leaf", "1.0.0")]),
-                locked("com.example", "leaf", "1.0.0", &[]),
-                locked("com.example", "unrelated", "1.0.0", &[]),
-            ],
-        };
-
-        let stale = compute_stale_keys(
-            &[(coord("com.example", "lib", "2.0.0"), "compile".into())],
-            Some(&lockfile),
-        );
-
-        assert!(stale.contains("com.example:lib"), "{stale:?}");
-        assert!(
-            stale.contains("com.example:mid") && stale.contains("com.example:leaf"),
-            "bumping a dependency can change what it pulls in, so the subtree \
-             has to be re-resolved from POMs: {stale:?}"
-        );
-        assert!(
-            !stale.contains("com.example:unrelated"),
-            "re-resolving the whole graph would throw away the lockfile's value: {stale:?}"
-        );
-    }
-
-    #[test]
-    fn a_dependency_absent_from_the_lockfile_is_stale() {
-        let lockfile = Lockfile {
-            package: vec![locked("com.example", "other", "1.0.0", &[])],
-        };
-
-        let stale = compute_stale_keys(
-            &[(coord("com.example", "new", "1.0.0"), "compile".into())],
-            Some(&lockfile),
-        );
-
-        assert!(
-            stale.contains("com.example:new"),
-            "a newly declared dependency has nothing pinned to trust: {stale:?}"
-        );
-    }
-
-    #[test]
-    fn a_cycle_in_the_locked_graph_does_not_hang_the_walk() {
-        let lockfile = Lockfile {
-            package: vec![
-                locked("com.example", "a", "1.0.0", &[("com.example", "b", "1.0.0")]),
-                locked("com.example", "b", "1.0.0", &[("com.example", "a", "1.0.0")]),
-            ],
-        };
-
-        let stale = compute_stale_keys(
-            &[(coord("com.example", "a", "2.0.0"), "compile".into())],
-            Some(&lockfile),
-        );
-
-        assert!(stale.contains("com.example:a") && stale.contains("com.example:b"));
     }
 }

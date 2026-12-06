@@ -114,7 +114,7 @@ impl BuildContext {
 
         Ok(BuildContext {
             project_dir: project_dir.to_path_buf(),
-            classpath: classpath::assemble(project_dir, &lockfile),
+            classpath: classpath::assemble(project_dir, target, &lockfile),
             discovered: source_set_discovery::discover(project_dir, &manifest),
             profile: resolved_profile(&manifest, &profile_name),
             build_dir: dirs.build,

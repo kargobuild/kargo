@@ -192,8 +192,10 @@ impl LocalCache {
     ///
     /// # Errors
     ///
-    /// `KargoError::Io` if the coordinate's directory cannot be created, or if
-    /// the temporary file cannot be written or renamed into place.
+    /// `KargoError::Fs` if any part of the coordinate would place the file
+    /// outside the store, `KargoError::Io` if the coordinate's directory
+    /// cannot be created, or if the temporary file cannot be written or
+    /// renamed into place.
     pub fn put(
         &self,
         group: &str,
@@ -202,6 +204,7 @@ impl LocalCache {
         filename: &str,
         data: &[u8],
     ) -> miette::Result<PathBuf> {
+        contained(&[group, artifact, version, filename])?;
         let dir = self.artifact_dir(group, artifact, version);
         fs::create_dir_all(&dir).map_err(kargo_util::errors::KargoError::Io)?;
         let path = dir.join(filename);
@@ -316,6 +319,29 @@ impl LocalCache {
     pub fn size(&self) -> u64 {
         dir_size(&self.store)
     }
+}
+
+// A coordinate is a path here, and none of it is the user's: a group, an
+// artifact and a version all arrive from a POM or a `.module` file that a
+// repository served. `Path::join` is happy to walk out of the store on `..` or
+// a separator, so a write whose coordinate carries either is refused rather
+// than landing wherever it points.
+fn contained(components: &[&str]) -> miette::Result<()> {
+    for component in components {
+        let escapes = component.is_empty()
+            || *component == "."
+            || *component == ".."
+            || component.contains('/')
+            || component.contains('\\')
+            || Path::new(component).is_absolute();
+        if escapes {
+            return Err(kargo_util::errors::KargoError::Fs {
+                message: format!("refusing to cache an artifact whose coordinate carries `{component}`"),
+            }
+            .into());
+        }
+    }
+    Ok(())
 }
 
 // The rename is the point: a concurrent reader sees either the file that was

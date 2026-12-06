@@ -21,7 +21,12 @@ pub fn cached(cache: &LocalCache, group: &str, artifact: &str, version: &str) ->
 }
 
 /// The Gradle Module Metadata for a coordinate, from the cache or the first
-/// repository that serves it.
+/// repository that serves a usable file.
+///
+/// Only what parses is cached, and an unusable response is not this
+/// coordinate's answer: the search carries on to the next repository, the way
+/// [`pom::effective::Source::raw`](crate::pom::effective::Source::raw) does
+/// when one errors.
 ///
 /// `None` is the POM-only path; see the module documentation for why that is
 /// never an error.
@@ -40,10 +45,17 @@ pub async fn resolve(
     for repo in repos {
         let url = repo.file_url(group, artifact, version, &filename(artifact, version));
         match crate::download::text(client, repo, &url).await {
-            Ok(Some(json)) => {
-                store(cache, group, artifact, version, &json);
-                return read(&json, &url);
-            }
+            // A response that does not parse is not this coordinate's answer:
+            // a mirror serving a truncated file or an error page must not
+            // settle what the next repository could have said, and must not
+            // be cached as though it had.
+            Ok(Some(json)) => match read(&json, &url) {
+                Some(module) => {
+                    store(cache, group, artifact, version, &json);
+                    return Some(module);
+                }
+                None => continue,
+            },
             Ok(None) => {}
             Err(e) => tracing::debug!("{url}: {e}"),
         }

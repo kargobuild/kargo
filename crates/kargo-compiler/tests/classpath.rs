@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use kargo_core::target::KotlinTarget;
+
 use kargo_compiler::classpath::to_classpath_string;
 
 #[test]
@@ -36,7 +38,7 @@ fn locked(group: &str, name: &str, scope: &str) -> kargo_core::lockfile::LockedP
         targets: Vec::new(),
         packaging: None,
         dependencies: Vec::new(),
-        variants: Default::default(),
+        selection: None,
     }
 }
 
@@ -58,7 +60,7 @@ fn assemble_separates_the_two_processor_scopes() {
         ],
     };
 
-    let cp = kargo_compiler::classpath::assemble(root, &lockfile);
+    let cp = kargo_compiler::classpath::assemble(root, KotlinTarget::Jvm, &lockfile);
 
     let names = |jars: &[std::path::PathBuf]| -> Vec<String> {
         jars.iter()
@@ -106,7 +108,7 @@ fn assemble_keeps_a_tool_jar_off_every_classpath() {
         ],
     };
 
-    let cp = kargo_compiler::classpath::assemble(root, &lockfile);
+    let cp = kargo_compiler::classpath::assemble(root, KotlinTarget::Jvm, &lockfile);
 
     for (what, jars) in [
         ("compile", &cp.compile_jars),
@@ -128,5 +130,42 @@ fn assemble_keeps_a_tool_jar_off_every_classpath() {
         cp.compile_jars.len(),
         1,
         "the dependency beside it still has to be assembled"
+    );
+}
+
+#[test]
+fn a_package_recorded_for_other_targets_is_not_on_this_one_s_classpath() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+
+    for name in ["lib-jvm", "lib-ios", "shared"] {
+        cached_jar(root, "com.example", name, "1.0.0");
+    }
+
+    let for_target = |name: &str, target: &str| {
+        let mut pkg = locked("com.example", name, "compile");
+        pkg.targets = vec![target.to_string()];
+        pkg
+    };
+    let lockfile = kargo_core::lockfile::Lockfile {
+        package: vec![
+            for_target("lib-jvm", "jvm"),
+            for_target("lib-ios", "ios-arm64"),
+            locked("com.example", "shared", "compile"),
+        ],
+    };
+
+    let cp = kargo_compiler::classpath::assemble(root, KotlinTarget::Jvm, &lockfile);
+
+    let on_it = |needle: &str| cp.compile_jars.iter().any(|p| p.to_string_lossy().contains(needle));
+    assert!(on_it("lib-jvm"), "{:?}", cp.compile_jars);
+    assert!(
+        on_it("shared"),
+        "a package recorded for no target in particular is every target's"
+    );
+    assert!(
+        !on_it("lib-ios"),
+        "a multiplatform dependency resolves to one artifact per platform, and the other          platforms' are not this compiler's to read: {:?}",
+        cp.compile_jars
     );
 }

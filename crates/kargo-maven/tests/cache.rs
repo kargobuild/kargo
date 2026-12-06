@@ -101,3 +101,39 @@ fn prune_cleans_empty_parent_dirs() {
 
     assert!(!cache.artifact_dir("org.removed", "gone", "1.0").exists());
 }
+
+#[test]
+fn a_coordinate_that_would_escape_the_store_is_refused() {
+    let tmp = tempfile::tempdir().expect("a temp dir for the cache");
+    let cache = LocalCache::new(tmp.path());
+
+    for (group, artifact, version) in [
+        ("com.example", "..", "1.0.0"),
+        ("com.example", "lib", "../../../escaped"),
+        ("../../..", "lib", "1.0.0"),
+        ("com.example", "a/b", "1.0.0"),
+    ] {
+        let stored = cache.put(group, artifact, version, "x.jar", b"payload");
+
+        assert!(
+            stored.is_err(),
+            "a coordinate arrives from a POM or a `.module` file, so {group}:{artifact}:{version}              must not decide where a write lands"
+        );
+    }
+    assert!(
+        !tmp.path().parent().map(|p| p.join("escaped").exists()).unwrap_or(false),
+        "and nothing was written outside the store"
+    );
+}
+
+#[test]
+fn an_ordinary_coordinate_still_stores() {
+    let tmp = tempfile::tempdir().expect("a temp dir for the cache");
+    let cache = LocalCache::new(tmp.path());
+
+    let stored = cache
+        .put("com.example", "lib", "1.0.0", "lib-1.0.0.jar", b"payload")
+        .expect("an ordinary coordinate is not an escape");
+
+    assert!(stored.is_file());
+}

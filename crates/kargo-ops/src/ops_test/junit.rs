@@ -91,7 +91,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            variants: Default::default(),
+            selection: None,
         }
     }
 

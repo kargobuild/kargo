@@ -148,7 +148,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> Vec<ResolvedPackageInfo> {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                variants: Default::default(),
+                selection: None,
             }
         })
         .collect()
@@ -252,7 +252,7 @@ mod tests {
                     checksum: None,
                     dependencies: vec![],
                     targets: vec![],
-                    variants: Default::default(),
+                    selection: None,
                 })
                 .collect(),
             version_requests: std::collections::HashMap::new(),
@@ -387,7 +387,7 @@ mod tests {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                variants: Default::default(),
+                selection: None,
             }],
         }
     }

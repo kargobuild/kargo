@@ -176,7 +176,7 @@ mod tests {
                     targets: vec![],
                     packaging: None,
                     dependencies: vec![],
-                    variants: Default::default(),
+                    selection: None,
                 },
                 kargo_core::lockfile::LockedPackage {
                     name: "no-checksum".into(),
@@ -188,7 +188,7 @@ mod tests {
                     targets: vec![],
                     packaging: None,
                     dependencies: vec![],
-                    variants: Default::default(),
+                    selection: None,
                 },
             ],
         };

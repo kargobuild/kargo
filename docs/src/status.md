@@ -36,7 +36,7 @@ Last reviewed against the source tree at version **0.2.0**.
 | [Maven resolution](design/resolution.md) | 🟢 | POM inheritance, BOM imports, nearest-wins mediation, scopes, exclusions. |
 | [Lockfile](reference/lockfile.md) | 🟢 | Deterministic and checksummed. |
 | [Version catalogs](guide/version-catalogs.md) | 🟡 | `[catalog]` parses; `{ catalog = … }` references are not resolved yet. |
-| [Gradle Module Metadata](design/maven.md#gradle-module-metadata) | 🟡 | A multiplatform coordinate resolves to the right per-platform artifact for each target, and `Kargo.lock` records which variant each took. A variant's own dependency list is not read yet, so transitive dependencies come from the POM beside the selected artifact. |
+| [Gradle Module Metadata](design/maven.md#gradle-module-metadata) | 🟡 | A multiplatform coordinate resolves to the right per-platform artifact for each target, and `Kargo.lock` records which variant each took. A variant's own dependency list is not read yet: transitive dependencies come from the POM beside the selected artifact, and a version a library constrains only in its `.module` file is ignored — declare the version you need in `[dependencies]` if one resolves wrongly. |
 | [Offline mode](reference/commands.md#kargo-build) | 🟢 | `--offline` on `build` and `fetch`. |
 
 ## Building

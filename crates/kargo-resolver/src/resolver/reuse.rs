@@ -1,0 +1,254 @@
+//! What the previous lockfile can still answer.
+//!
+//! A resolution reuses the versions `Kargo.lock` already settled, except
+//! below a direct dependency whose declaration moved -- bumping one can change
+//! what it pulls in, so its whole subtree has to come from POMs again.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use kargo_core::lockfile::Lockfile;
+
+use super::Declared;
+
+// A direct dependency whose manifest version moved invalidates its whole
+// subtree, so those keys are dropped from the index rather than reused.
+pub(super) fn locked_versions(direct: &[Declared], lockfile: Option<&Lockfile>) -> HashMap<String, String> {
+    let stale = compute_stale_keys(direct, lockfile);
+    build_lock_index(lockfile)
+        .into_iter()
+        .filter(|(key, _)| !stale.contains(key))
+        .collect()
+}
+
+// Over the dependencies only: a tool jar is in the file but in no dependency
+// graph, so pinning a resolution against one would answer a question nothing
+// asked.
+fn build_lock_index(lockfile: Option<&Lockfile>) -> HashMap<String, String> {
+    let mut index = HashMap::new();
+    if let Some(lf) = lockfile {
+        for pkg in lf.dependencies() {
+            index.insert(format!("{}:{}", pkg.group, pkg.name), pkg.version.clone());
+        }
+    }
+    index
+}
+
+// Where variant selection placed a declaration: `group:artifact` of what the
+// manifest named, to the coordinate it answered with and the full coordinate
+// the declaration had when it did.
+fn placements(lockfile: &Lockfile) -> HashMap<String, (String, String)> {
+    lockfile
+        .dependencies()
+        .filter_map(|pkg| {
+            let from = pkg.selection.as_ref()?.from.clone();
+            let declared = from.rsplit_once(':')?.0.to_string();
+            Some((declared, (from, format!("{}:{}", pkg.group, pkg.name))))
+        })
+        .collect()
+}
+
+// A changed direct dependency invalidates its entire transitive subtree, so the
+// walk starts from the changed keys and collects everything below them. Those
+// entries have to be re-resolved from POMs rather than pinned from the
+// lockfile.
+fn compute_stale_keys(direct_deps: &[Declared], lockfile: Option<&Lockfile>) -> HashSet<String> {
+    let mut stale = HashSet::new();
+    let lf = match lockfile {
+        Some(lf) => lf,
+        None => return stale,
+    };
+
+    let mut children: HashMap<String, Vec<String>> = HashMap::new();
+    for pkg in lf.dependencies() {
+        let key = format!("{}:{}", pkg.group, pkg.name);
+        let deps: Vec<String> = pkg
+            .dependencies
+            .iter()
+            .map(|d| format!("{}:{}", d.group, d.name))
+            .collect();
+        children.insert(key, deps);
+    }
+
+    let placements = placements(lf);
+    let mut changed_direct_deps: Vec<String> = Vec::new();
+    for Declared { coord, .. } in direct_deps {
+        let key = format!("{}:{}", coord.group_id, coord.artifact_id);
+        let placement = placements.get(&key);
+        let unchanged = lf.locked_version(&coord.group_id, &coord.artifact_id) == Some(coord.version.as_str())
+            || placement.is_some_and(|(from, _)| *from == format!("{key}:{}", coord.version));
+        if unchanged {
+            continue;
+        }
+
+        changed_direct_deps.push(key);
+        // The subtree hangs off the coordinate the lockfile recorded, not the
+        // one the manifest named, so a bumped multiplatform dependency has to
+        // invalidate from there or its transitives keep the old version's pins.
+        if let Some((_, placed)) = placement {
+            changed_direct_deps.push(placed.clone());
+        }
+    }
+
+    let mut visit_queue: VecDeque<String> = changed_direct_deps.into_iter().collect();
+    while let Some(key) = visit_queue.pop_front() {
+        if !stale.insert(key.clone()) {
+            continue;
+        }
+        if let Some(deps) = children.get(&key) {
+            for dep in deps {
+                if !stale.contains(dep) {
+                    visit_queue.push_back(dep.clone());
+                }
+            }
+        }
+    }
+
+    stale
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use kargo_core::dependency::MavenCoordinate;
+
+    fn locked(
+        group: &str,
+        name: &str,
+        version: &str,
+        deps: &[(&str, &str, &str)],
+    ) -> kargo_core::lockfile::LockedPackage {
+        kargo_core::lockfile::LockedPackage {
+            name: name.to_string(),
+            group: group.to_string(),
+            version: version.to_string(),
+            checksum: None,
+            source: None,
+            scope: None,
+            targets: vec![],
+            packaging: None,
+            dependencies: deps
+                .iter()
+                .map(|(g, a, v)| kargo_core::lockfile::LockedDependencyRef {
+                    group: g.to_string(),
+                    name: a.to_string(),
+                    version: v.to_string(),
+                })
+                .collect(),
+            selection: None,
+        }
+    }
+
+    fn coord(group: &str, artifact: &str, version: &str) -> MavenCoordinate {
+        MavenCoordinate {
+            group_id: group.to_string(),
+            artifact_id: artifact.to_string(),
+            version: version.to_string(),
+        }
+    }
+
+    fn declared(group: &str, artifact: &str, version: &str) -> Declared {
+        Declared {
+            coord: coord(group, artifact, version),
+            scope: "compile".to_string(),
+            only: None,
+        }
+    }
+
+    #[test]
+    fn lock_index_lookup() {
+        let lockfile = Lockfile {
+            package: vec![kargo_core::lockfile::LockedPackage {
+                name: "kotlinx-coroutines-core".to_string(),
+                group: "org.jetbrains.kotlinx".to_string(),
+                version: "1.8.0".to_string(),
+                checksum: None,
+                source: None,
+                scope: None,
+                targets: vec![],
+                packaging: None,
+                dependencies: vec![],
+                selection: None,
+            }],
+        };
+        let idx = build_lock_index(Some(&lockfile));
+        assert_eq!(
+            idx.get("org.jetbrains.kotlinx:kotlinx-coroutines-core"),
+            Some(&"1.8.0".to_string())
+        );
+    }
+
+    #[test]
+    fn nothing_is_stale_without_a_lockfile() {
+        let stale = compute_stale_keys(&[declared("com.example", "lib", "2.0.0")], None);
+
+        assert!(stale.is_empty(), "with nothing pinned there is nothing to invalidate");
+    }
+
+    #[test]
+    fn a_direct_dependency_at_its_locked_version_is_not_stale() {
+        let lockfile = Lockfile {
+            package: vec![locked("com.example", "lib", "1.0.0", &[])],
+        };
+
+        let stale = compute_stale_keys(&[declared("com.example", "lib", "1.0.0")], Some(&lockfile));
+
+        assert!(
+            stale.is_empty(),
+            "an unchanged dependency can be pinned straight from the lockfile"
+        );
+    }
+
+    #[test]
+    fn a_changed_direct_dependency_invalidates_its_whole_subtree() {
+        let lockfile = Lockfile {
+            package: vec![
+                locked("com.example", "lib", "1.0.0", &[("com.example", "mid", "1.0.0")]),
+                locked("com.example", "mid", "1.0.0", &[("com.example", "leaf", "1.0.0")]),
+                locked("com.example", "leaf", "1.0.0", &[]),
+                locked("com.example", "unrelated", "1.0.0", &[]),
+            ],
+        };
+
+        let stale = compute_stale_keys(&[declared("com.example", "lib", "2.0.0")], Some(&lockfile));
+
+        assert!(stale.contains("com.example:lib"), "{stale:?}");
+        assert!(
+            stale.contains("com.example:mid") && stale.contains("com.example:leaf"),
+            "bumping a dependency can change what it pulls in, so the subtree \
+             has to be re-resolved from POMs: {stale:?}"
+        );
+        assert!(
+            !stale.contains("com.example:unrelated"),
+            "re-resolving the whole graph would throw away the lockfile's value: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn a_dependency_absent_from_the_lockfile_is_stale() {
+        let lockfile = Lockfile {
+            package: vec![locked("com.example", "other", "1.0.0", &[])],
+        };
+
+        let stale = compute_stale_keys(&[declared("com.example", "new", "1.0.0")], Some(&lockfile));
+
+        assert!(
+            stale.contains("com.example:new"),
+            "a newly declared dependency has nothing pinned to trust: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn a_cycle_in_the_locked_graph_does_not_hang_the_walk() {
+        let lockfile = Lockfile {
+            package: vec![
+                locked("com.example", "a", "1.0.0", &[("com.example", "b", "1.0.0")]),
+                locked("com.example", "b", "1.0.0", &[("com.example", "a", "1.0.0")]),
+            ],
+        };
+
+        let stale = compute_stale_keys(&[declared("com.example", "a", "2.0.0")], Some(&lockfile));
+
+        assert!(stale.contains("com.example:a") && stale.contains("com.example:b"));
+    }
+}

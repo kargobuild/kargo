@@ -5,10 +5,9 @@
 //! must be settled before any of the next is considered. Each level's POMs are
 //! fetched together, which is the only reason the walk is async.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use kargo_core::dependency::MavenCoordinate;
 use kargo_core::target::KotlinTarget;
 use kargo_maven::cache::LocalCache;
 use kargo_maven::module::{self, Module};
@@ -24,6 +23,7 @@ use crate::graph::{DepEdge, Graph, ResolvedNode};
 
 use super::propagate_scope;
 use super::request::{excluded, inherited_exclusions, scope_for, warn_dropped, Contribution, QueueEntry, Request};
+use super::Declared;
 
 mod mediate;
 mod variant;
@@ -120,30 +120,35 @@ impl<'a> Walk<'a> {
     }
 
     /// Seed the walk with the manifest's own declarations, at depth 1.
-    pub(super) fn seed(&mut self, direct: &[(MavenCoordinate, String)]) {
-        for (coord, scope) in direct {
+    pub(super) fn seed(&mut self, direct: &[Declared]) {
+        for declared in direct {
+            let coord = declared.coordinate();
             self.direct_keys
                 .insert(format!("{}:{}", coord.group_id, coord.artifact_id));
             self.queue.push_back(QueueEntry {
                 group: coord.group_id.clone(),
                 artifact: coord.artifact_id.clone(),
                 version: coord.version.clone(),
-                targets: self.targets_for(scope),
-                scope: scope.clone(),
+                targets: self.targets_for(declared),
+                scope: declared.scope().to_string(),
                 depth: 1,
                 parent_key: None,
                 exclusions: HashSet::new(),
-                variants: BTreeMap::new(),
+                selection: None,
                 hops: 0,
             });
         }
     }
 
-    // A processor runs on the JVM whatever the project compiles for.
-    fn targets_for(&self, scope: &str) -> Vec<KotlinTarget> {
-        match scope {
-            "ksp" | "kapt" => vec![KotlinTarget::Jvm],
-            _ => self.targets.clone(),
+    // A processor runs on the JVM whatever the project compiles for, and a
+    // `[target.<name>.dependencies]` entry is only that target's.
+    fn targets_for(&self, declared: &Declared) -> Vec<KotlinTarget> {
+        if matches!(declared.scope(), "ksp" | "kapt") {
+            return vec![KotlinTarget::Jvm];
+        }
+        match declared.only() {
+            Some(target) => vec![target],
+            None => self.targets.clone(),
         }
     }
 
@@ -225,17 +230,26 @@ impl<'a> Walk<'a> {
     }
 
     fn visit(&mut self, entry: QueueEntry) {
+        self.version_requests
+            .entry(entry.key())
+            .or_default()
+            .insert(entry.version.clone());
+
+        // Mediation first: a version nearest-wins is about to discard must not
+        // be asked whether its variants suit the target, or a release that
+        // never published for this platform fails a build that resolves a
+        // different one.
+        let settled = entry.key();
+        if self.already_nearer(&entry, &settled) {
+            self.widen(&entry, &settled);
+            return;
+        }
+
         let Some(entry) = self.placed(entry) else {
             return;
         };
         let key = entry.key();
-        self.version_requests
-            .entry(key.clone())
-            .or_default()
-            .insert(entry.version.clone());
-
         if self.already_nearer(&entry, &key) {
-            self.also_reached_for(&entry, &key);
             self.widen(&entry, &key);
             return;
         }
@@ -248,7 +262,7 @@ impl<'a> Walk<'a> {
             scope: entry.scope.clone(),
             packaging: self.packaging_of(&entry),
             targets: self.narrowed_targets(&entry),
-            variants: entry.variants.clone(),
+            selection: entry.selection.clone(),
         });
         self.link(&entry, node);
 
@@ -345,7 +359,7 @@ impl<'a> Walk<'a> {
                 parent_key: Some(key.to_string()),
                 exclusions: inherited_exclusions(entry, dep),
                 targets: entry.targets.clone(),
-                variants: BTreeMap::new(),
+                selection: None,
                 hops: 0,
             });
         }

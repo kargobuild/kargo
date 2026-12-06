@@ -64,22 +64,74 @@ fn own_variant(name: &str, platform: &str, native: Option<&str>) -> String {
     )
 }
 
-fn module(component: &str, variants: &[String]) -> String {
+fn module_at(component: &str, version: &str, variants: &[String]) -> String {
     format!(
         r#"{{"formatVersion": "1.1",
-            "component": {{"group": "com.example", "module": "{component}", "version": "1.0.0"}},
+            "component": {{"group": "com.example", "module": "{component}", "version": "{version}"}},
             "variants": [{}]}}"#,
         variants.join(", ")
     )
 }
 
-async fn serve(server: &MockServer, artifact: &str, extension: &str, body: String) {
-    let layout = format!("/com/example/{artifact}/1.0.0/{artifact}-1.0.0.{extension}");
+fn module(component: &str, variants: &[String]) -> String {
+    module_at(component, "1.0.0", variants)
+}
+
+fn pom_at(artifact: &str, version: &str, marked: bool) -> String {
+    pom(artifact, version, marked, &[])
+}
+
+async fn serve_at(server: &MockServer, artifact: &str, version: &str, extension: &str, body: String) {
+    let layout = format!("/com/example/{artifact}/{version}/{artifact}-{version}.{extension}");
     Mock::given(method("GET"))
         .and(path(layout))
         .respond_with(ResponseTemplate::new(200).set_body_string(body))
         .mount(server)
         .await;
+}
+
+async fn serve(server: &MockServer, artifact: &str, extension: &str, body: String) {
+    serve_at(server, artifact, "1.0.0", extension, body).await;
+}
+
+// `nearer` is declared directly at 1.0.0 and asked for again at 2.0.0 by a
+// transitive POM. Only the 2.0.0 metadata is unusable to a JVM build, so a
+// resolution that variant-checks the version it is about to discard fails on a
+// release it never resolves.
+async fn serve_two_versions(server: &MockServer) {
+    serve_at(
+        server,
+        "asks-for-newer",
+        "1.0.0",
+        "pom",
+        "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>         <artifactId>asks-for-newer</artifactId><version>1.0.0</version><dependencies>         <dependency><groupId>com.example</groupId><artifactId>nearer</artifactId>         <version>2.0.0</version><scope>compile</scope></dependency></dependencies></project>"
+            .to_string(),
+    )
+    .await;
+
+    for version in ["1.0.0", "2.0.0"] {
+        serve_at(server, "nearer", version, "pom", pom_at("nearer", version, true)).await;
+    }
+    serve_at(
+        server,
+        "nearer",
+        "1.0.0",
+        "module",
+        module_at("nearer", "1.0.0", &[own_variant("jvmApiElements", "jvm", None)]),
+    )
+    .await;
+    serve_at(
+        server,
+        "nearer",
+        "2.0.0",
+        "module",
+        module_at(
+            "nearer",
+            "2.0.0",
+            &[own_variant("iosArm64ApiElements", "native", Some("ios_arm64"))],
+        ),
+    )
+    .await;
 }
 
 async fn serve_multiplatform(server: &MockServer) {
@@ -123,7 +175,43 @@ async fn serve_multiplatform(server: &MockServer) {
     )
     .await;
 
-    serve(server, "leaf", "pom", pom("leaf", "1.0.0", false, &[])).await;
+    serve_shared_transitive(server).await;
+}
+
+// `leaf` is reached by both platforms, and what it pulls in redirects per
+// platform too, so the second path to it has to resolve its subtree as well.
+async fn serve_shared_transitive(server: &MockServer) {
+    serve(server, "leaf", "pom", pom("leaf", "1.0.0", true, &["deep"])).await;
+    serve(
+        server,
+        "leaf",
+        "module",
+        module(
+            "leaf",
+            &[
+                own_variant("jvmApiElements-published", "jvm", None),
+                own_variant("iosArm64ApiElements-published", "native", Some("ios_arm64")),
+            ],
+        ),
+    )
+    .await;
+
+    serve(server, "deep", "pom", pom("deep", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "deep",
+        "module",
+        module(
+            "deep",
+            &[
+                redirecting_variant("jvmApiElements-published", "jvm", None, "deep-jvm"),
+                redirecting_variant("iosArm64ApiElements-published", "native", Some("ios_arm64"), "deep-ios"),
+            ],
+        ),
+    )
+    .await;
+    serve(server, "deep-jvm", "pom", pom("deep-jvm", "1.0.0", false, &[])).await;
+    serve(server, "deep-ios", "pom", pom("deep-ios", "1.0.0", false, &[])).await;
 }
 
 async fn serve_jvm_only(server: &MockServer) {
@@ -135,6 +223,19 @@ async fn serve_jvm_only(server: &MockServer) {
         module("jvmonly", &[own_variant("jvmApiElements", "jvm", None)]),
     )
     .await;
+
+    // Two modules pointing at each other, which is the shape a redirect budget
+    // exists for.
+    for (artifact, to) in [("ouroboros", "snake"), ("snake", "ouroboros")] {
+        serve(server, artifact, "pom", pom(artifact, "1.0.0", true, &[])).await;
+        serve(
+            server,
+            artifact,
+            "module",
+            module(artifact, &[redirecting_variant("jvmApiElements", "jvm", None, to)]),
+        )
+        .await;
+    }
 
     serve(server, "plain", "pom", pom("plain", "1.0.0", false, &[])).await;
     serve(
@@ -151,6 +252,7 @@ async fn repository() -> MockServer {
 
     serve_multiplatform(&server).await;
     serve_jvm_only(&server).await;
+    serve_two_versions(&server).await;
 
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(404))
@@ -203,7 +305,7 @@ async fn one_coordinate_resolves_to_the_platform_artifact_for_the_target() {
 
     assert_eq!(
         names(&result),
-        vec!["leaf", "lib-jvm"],
+        vec!["deep-jvm", "leaf", "lib-jvm"],
         "the root module is a pointer, so what lands on the classpath is the JVM artifact it \
          points at and that artifact's own dependencies"
     );
@@ -216,13 +318,17 @@ async fn the_lockfile_records_which_variant_named_the_coordinate() {
     let result = resolve(&server, DECLARES_LIB).await.expect("every file is served");
 
     assert_eq!(
-        artifact(&result, "lib-jvm").variants.get("jvm").map(String::as_str),
+        artifact(&result, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
         Some("jvmApiElements-published"),
         "no POM names this coordinate for the JVM target, so the choice is only reproducible \
          if the lockfile says which variant made it"
     );
     assert!(
-        artifact(&result, "leaf").variants.is_empty(),
+        artifact(&result, "leaf").selection.is_none(),
         "a coordinate reached through POMs alone has no variant selection to record"
     );
 }
@@ -248,7 +354,7 @@ async fn each_target_gets_its_own_platform_artifact() {
 
     assert_eq!(
         names(&result),
-        vec!["leaf", "lib-ios", "lib-jvm"],
+        vec!["deep-ios", "deep-jvm", "leaf", "lib-ios", "lib-jvm"],
         "one declaration, one artifact per platform: resolving from the POM alone would have \
          put the JVM jar in the iOS build"
     );
@@ -296,7 +402,7 @@ async fn a_pom_that_claims_no_module_metadata_resolves_from_the_pom() {
     let result = resolve(&server, declares_plain).await.expect("every file is served");
 
     assert!(
-        artifact(&result, "plain").variants.is_empty(),
+        artifact(&result, "plain").selection.is_none(),
         "`plain` publishes a `.module` file but its POM carries no marker, so resolution never \
          asks for it -- the same promise Gradle reads, and what keeps a POM-only graph to one \
          request per coordinate"
@@ -318,5 +424,92 @@ async fn a_platform_artifact_is_not_sent_back_to_the_root_it_belongs_to() {
         !names(&result).contains(&"lib"),
         "and the root would reappear in the graph on the way back: {:?}",
         names(&result)
+    );
+}
+
+#[tokio::test]
+async fn a_shared_dependency_selects_for_every_platform_that_reaches_it() {
+    let server = repository().await;
+    let two_targets = format!(
+        "
+[targets.jvm]
+
+[targets.ios-arm64]
+{DECLARES_LIB}"
+    );
+
+    let result = resolve(&server, &two_targets).await.expect("every file is served");
+
+    assert_eq!(
+        artifact(&result, "deep-ios").targets,
+        vec!["ios-arm64"],
+        "`leaf` is reached by both platforms at the same scope, so merging the second path's          target into it is not enough -- its own subtree has to be resolved for that target too"
+    );
+    assert_eq!(artifact(&result, "deep-jvm").targets, vec!["jvm"]);
+}
+
+#[tokio::test]
+async fn a_version_nearest_wins_discards_is_never_asked_for_a_variant() {
+    let server = repository().await;
+    let both = "
+[dependencies]
+         nearer = \"com.example:nearer:1.0.0\"
+         asks-for-newer = \"com.example:asks-for-newer:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("1.0.0 is what resolution keeps");
+
+    assert_eq!(
+        artifact(&result, "nearer").version,
+        "1.0.0",
+        "the manifest's declaration is nearer, so 2.0.0 is discarded"
+    );
+    assert!(
+        !names(&result).contains(&"nearer-ios"),
+        "and the release that was discarded must not have been asked whether a JVM build can          consume it: {:?}",
+        names(&result)
+    );
+}
+
+#[tokio::test]
+async fn a_redirect_that_never_lands_fails_rather_than_being_accepted() {
+    let server = repository().await;
+    let circular = "
+[dependencies]
+ouroboros = \"com.example:ouroboros:1.0.0\"
+";
+
+    let outcome = resolve(&server, circular).await;
+
+    let Err(err) = outcome else {
+        panic!("a module pointing at a module pointing back never names an artifact");
+    };
+    let report = format!("{err:?}");
+    assert!(
+        report.contains("redirect"),
+        "accepting the coordinate the chain last reached would put it in the lockfile without          ever asking whether this target can consume it: {report}"
+    );
+}
+
+#[tokio::test]
+async fn a_target_only_dependency_is_resolved_for_that_target_alone() {
+    let server = repository().await;
+    let per_target = "
+[targets.jvm]
+
+[targets.ios-arm64]
+         
+[target.jvm.dependencies]
+jvmonly = \"com.example:jvmonly:1.0.0\"
+";
+
+    let result = resolve(&server, per_target)
+        .await
+        .expect("a JVM-only library declared for the JVM target alone resolves");
+
+    assert_eq!(
+        artifact(&result, "jvmonly").targets,
+        vec!["jvm"],
+        "`[target.jvm.dependencies]` is one target's, so resolving it for the others asks a          library that never published for them for a variant it does not have"
     );
 }

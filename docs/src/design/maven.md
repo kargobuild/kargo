@@ -72,13 +72,22 @@ cannot see: a JVM-only library in an iOS build used to resolve and then fail to
 link.
 
 Artifacts without a `.module` file resolve from the POM alone, which is all a
-JVM-only library needs. Kargo asks for one only when the POM says it is there —
-the marker Gradle writes into every POM it publishes module metadata beside —
-so a POM-only graph costs one request per coordinate as before.
+JVM-only library needs.
+
+What decides whether Kargo looks for one is the POM, not the directory listing:
+Gradle writes a marker into every POM it publishes module metadata beside, and
+Kargo reads that marker the way Gradle does. So a POM-only graph costs one
+request per coordinate as before, and a `.module` published without the marker
+in its POM — which nothing in the Gradle toolchain produces — is not consulted.
+A repository that serves an unusable `.module` does not settle the question
+either: the search carries on to the next configured repository.
 
 > **Status:** 🟡 Variant selection picks the artifact; a variant's own
-> dependency list is not read yet, so transitive dependencies still come from
-> the POM beside the artifact it selected.
+> dependency list is not read yet, so transitive dependencies — and the
+> versions they ask for — come from the POM beside the artifact it selected. A
+> version constraint a library states only in its `.module` file has no effect.
+> If a dependency resolves to a version you did not expect, declare the one you
+> need in `[dependencies]`, where it wins outright.
 
 ## Checksums
 

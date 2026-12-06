@@ -34,21 +34,38 @@ async fn serving(body: Option<String>) -> MockServer {
     server
 }
 
+async fn serving_garbage() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(LAYOUT))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>404 not found</html>"))
+        .mount(&server)
+        .await;
+    server
+}
+
 struct Fixture {
     _tmp: tempfile::TempDir,
     cache: LocalCache,
     client: reqwest::Client,
-    repos: [Repository; 1],
+    repos: Vec<Repository>,
 }
 
-fn fixture(server: &MockServer) -> Fixture {
+fn searching(servers: &[&MockServer]) -> Fixture {
     let tmp = tempfile::tempdir().expect("a temp dir for the cache");
     Fixture {
         cache: LocalCache::new(tmp.path()),
         _tmp: tmp,
         client: build_client().expect("the client builder is given no invalid option"),
-        repos: [Repository::from_entry("mock", &RepositoryEntry::Url(server.uri()))],
+        repos: servers
+            .iter()
+            .map(|server| Repository::from_entry("mock", &RepositoryEntry::Url(server.uri())))
+            .collect(),
     }
+}
+
+fn fixture(server: &MockServer) -> Fixture {
+    searching(&[server])
 }
 
 impl Fixture {
@@ -93,5 +110,37 @@ async fn a_module_file_that_does_not_parse_is_a_miss() {
     assert!(
         fixture.resolve().await.is_none(),
         "a malformed `.module` must fall back to the POM rather than fail a build the POM resolves"
+    );
+}
+
+#[tokio::test]
+async fn a_repository_serving_an_unusable_file_does_not_end_the_search() {
+    let mirror = serving_garbage().await;
+    let central = serving(Some(metadata())).await;
+    let fixture = searching(&[&mirror, &central]);
+
+    let found = fixture.resolve().await;
+
+    assert_eq!(
+        found.map(|module| module.coordinate()),
+        Some("com.example:lib:1.0.0".to_string()),
+        "a mirror serving a truncated file or an error page must not settle what the next          repository could have answered"
+    );
+    assert!(
+        module::cached(&fixture.cache, "com.example", "lib", "1.0.0").is_some(),
+        "and what is cached is the file that parsed"
+    );
+}
+
+#[tokio::test]
+async fn an_unusable_file_is_not_cached() {
+    let server = serving_garbage().await;
+    let fixture = fixture(&server);
+
+    let _ = fixture.resolve().await;
+
+    assert!(
+        module::cached(&fixture.cache, "com.example", "lib", "1.0.0").is_none(),
+        "caching a file known not to parse writes garbage into a store every checkout shares"
     );
 }

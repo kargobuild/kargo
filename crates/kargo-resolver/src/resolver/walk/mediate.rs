@@ -40,29 +40,35 @@ impl Walk<'_> {
         true
     }
 
-    // Distance decides the version, breadth the scope: an artifact a compile
-    // path needs must not stay off the compile classpath. The subtree too.
+    // Distance decides the version; breadth decides the scope and the targets.
+    // An artifact a compile path needs must not stay off the compile
+    // classpath, and one a second platform needs must not be recorded for only
+    // the first. The subtree inherits both, so either widening replays it.
     pub(super) fn widen(&mut self, entry: &QueueEntry, key: &str) {
         let Some(node) = self.graph.find(key) else {
             return;
         };
-        let Some(broader) = broader_scope(&self.graph.node(node).scope, &entry.scope) else {
+        let broader = broader_scope(&self.graph.node(node).scope, &entry.scope);
+        let reached_more = self.also_reached_for(entry, node);
+        if broader.is_none() && !reached_more {
             return;
-        };
+        }
 
-        self.graph.set_scope(node, broader.clone());
+        if let Some(broader) = broader.clone() {
+            self.graph.set_scope(node, broader);
+        }
         self.link(entry, node);
 
         let settled = QueueEntry {
             group: entry.group.clone(),
             artifact: entry.artifact.clone(),
             version: self.graph.node(node).version.clone(),
-            scope: broader,
+            scope: broader.unwrap_or_else(|| self.graph.node(node).scope.clone()),
             depth: entry.depth,
             parent_key: entry.parent_key.clone(),
             exclusions: entry.exclusions.clone(),
             targets: entry.targets.clone(),
-            variants: entry.variants.clone(),
+            selection: entry.selection.clone(),
             hops: entry.hops,
         };
         let contribution = self
@@ -107,7 +113,7 @@ impl Walk<'_> {
     // The manifest, then `package.kotlin`, then the lockfile. Alignment goes
     // ahead of the lockfile because a pin from before it recorded the split
     // versions, and honouring that would reproduce the crash.
-    fn answer(&self, dep_key: &str, group: &str, declared: &str) -> (String, Override) {
+    pub(super) fn answer(&self, dep_key: &str, group: &str, declared: &str) -> (String, Override) {
         if self.direct_keys.contains(dep_key) {
             return (declared.to_string(), Override::None);
         }

@@ -149,6 +149,20 @@ pub enum KargoError {
         available: String,
     },
 
+    /// Gradle Module Metadata pointed from one coordinate to another far
+    /// enough to be a cycle rather than a publication.
+    #[error("{coordinate} is {limit} variant redirects from the dependency that asked for it")]
+    #[diagnostic(
+        code(kargo::variant_redirects),
+        help("The module metadata points in a circle or a chain this long, which no publication does. Depend on the platform artifact by its own coordinate")
+    )]
+    VariantRedirects {
+        /// `group:artifact:version` the chain reached.
+        coordinate: String,
+        /// How many hops are allowed before the chain is refused.
+        limit: usize,
+    },
+
     /// A Maven repository returned something unparseable.
     #[error("Maven metadata error: {message}")]
     #[diagnostic(

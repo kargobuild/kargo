@@ -1,9 +1,9 @@
 //! Matching a module's variants against the target being built.
 //!
-//! Gradle negotiates attributes in two stages, and conflating them rejects
-//! artifacts that work: incompatible values rule a variant out, and what is
-//! left is then ranked by preference. [`Criteria::can_consume`] is the first,
-//! [`Criteria::preferred`] the second.
+//! Gradle negotiates attributes in two stages, and conflating them either
+//! rejects artifacts that work or takes the wrong one: incompatible values
+//! rule a variant out, and what is left is then ranked by preference.
+//! [`Criteria::can_consume`] is the first, [`Criteria::preferred`] the second.
 
 use kargo_core::target::KotlinTarget;
 
@@ -27,6 +27,7 @@ const WASM_TARGET: &str = "org.jetbrains.kotlin.wasm.target";
 const API_USAGES: [&str; 2] = ["java-api", "kotlin-api"];
 
 const JVM: &str = "jvm";
+const ANDROID_JVM: &str = "androidJvm";
 const JS: &str = "js";
 const WASM: &str = "wasm";
 const NATIVE: &str = "native";
@@ -35,6 +36,7 @@ const NATIVE: &str = "native";
 pub struct Criteria {
     target: KotlinTarget,
     platform: &'static str,
+    compatible: &'static [&'static str],
     jvm_environment: Option<&'static str>,
     native_target: Option<&'static str>,
     wasm_target: Option<&'static str>,
@@ -43,9 +45,11 @@ pub struct Criteria {
 impl Criteria {
     /// The attributes `target` can consume.
     pub fn for_target(target: KotlinTarget) -> Self {
+        let (platform, compatible) = platforms_of(target);
         Self {
             target,
-            platform: platform_of(target),
+            platform,
+            compatible,
             jvm_environment: jvm_environment_of(target),
             native_target: target.native_name(),
             wasm_target: wasm_target_of(target),
@@ -94,23 +98,30 @@ impl Criteria {
             && agrees(variant, WASM_TARGET, self.wasm_target)
     }
 
-    // Every plain Java library on Central omits the Kotlin platform attribute.
     fn platform_matches(&self, variant: &Variant) -> bool {
-        match variant.attribute(PLATFORM_TYPE) {
-            Some(declared) => declared == self.platform,
-            None => self.platform == JVM,
-        }
+        let declared = platform_of(variant);
+        declared == self.platform || self.compatible.contains(&declared)
     }
 
-    // Narrowed in the order the preferences rank: the API of a dependency is
-    // what compiling against it reads, and a library built for this target's
-    // environment beats one that merely runs in it.
+    // Narrowed in the order the preferences rank: a library built for this
+    // target's own platform, then its API, which is what compiling against a
+    // dependency reads, then the JVM environment it was built for.
     fn preferred<'m>(&self, consumable: &[&'m Variant]) -> Option<&'m Variant> {
-        let api = keep(consumable, is_api);
+        let own_platform = keep(consumable, |variant| platform_of(variant) == self.platform);
+        let api = keep(&own_platform, is_api);
         let built_for = keep(&api, |variant| {
             variant.attribute(JVM_ENVIRONMENT).as_deref() == self.jvm_environment
         });
         built_for.first().copied()
+    }
+}
+
+// Every plain Java library on Central omits the attribute, and is a JVM
+// publication.
+fn platform_of(variant: &Variant) -> &str {
+    match variant.attributes.get(PLATFORM_TYPE) {
+        Some(super::Attribute::Text(declared)) => declared,
+        _ => JVM,
     }
 }
 
@@ -137,16 +148,22 @@ fn is_api(variant: &Variant) -> bool {
         .is_some_and(|usage| API_USAGES.contains(&usage.as_str()))
 }
 
-fn platform_of(target: KotlinTarget) -> &'static str {
+// Kotlin/Android is a platform type of its own, and `androidx.lifecycle`
+// publishes an `androidJvm` variant beside a `jvm` one that is the desktop
+// build. Plain JVM is the compatible second choice rather than the only one:
+// `kotlin-stdlib` publishes no Android variant and every Android project needs
+// it.
+fn platforms_of(target: KotlinTarget) -> (&'static str, &'static [&'static str]) {
     match target {
-        KotlinTarget::Jvm | KotlinTarget::Android => JVM,
-        KotlinTarget::Js => JS,
-        KotlinTarget::WasmJs | KotlinTarget::WasmWasi => WASM,
-        _ => NATIVE,
+        KotlinTarget::Jvm => (JVM, &[]),
+        KotlinTarget::Android => (ANDROID_JVM, &[JVM]),
+        KotlinTarget::Js => (JS, &[]),
+        KotlinTarget::WasmJs | KotlinTarget::WasmWasi => (WASM, &[]),
+        _ => (NATIVE, &[]),
     }
 }
 
-// Kotlin/Android is the JVM platform type, told apart by the environment only.
+// Which JVM a library was built for, within either JVM platform type.
 fn jvm_environment_of(target: KotlinTarget) -> Option<&'static str> {
     match target {
         KotlinTarget::Jvm => Some("standard-jvm"),

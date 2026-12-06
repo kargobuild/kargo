@@ -304,3 +304,45 @@ fn a_module_publishing_only_runtime_variants_still_resolves() {
         "Kargo compiles against one classpath, so a library that publishes no API variant is          still the jar a POM would have resolved"
     );
 }
+
+#[test]
+fn an_android_target_takes_the_android_variant_over_the_desktop_one() {
+    let android = variant(
+        "releaseApiElements-published",
+        r#""org.gradle.category": "library", "org.gradle.usage": "java-api",
+           "org.jetbrains.kotlin.platform.type": "androidJvm""#,
+        &redirect("lib-android"),
+    );
+    let desktop = variant(
+        "desktopApiElements-published",
+        r#""org.gradle.category": "library", "org.gradle.usage": "java-api",
+           "org.jetbrains.kotlin.platform.type": "jvm""#,
+        &redirect("lib-desktop"),
+    );
+    let json = module(&[android, desktop]);
+
+    assert_eq!(
+        chosen(&json, KotlinTarget::Android),
+        "releaseApiElements-published",
+        "androidx.lifecycle publishes exactly this pair, and reading Kotlin/Android as the plain          JVM platform type resolves an Android build against the desktop artifact"
+    );
+    assert_eq!(chosen(&json, KotlinTarget::Jvm), "desktopApiElements-published");
+}
+
+#[test]
+fn a_jvm_target_cannot_consume_an_android_only_library() {
+    let json = module(&[variant(
+        "releaseApiElements-published",
+        r#""org.gradle.category": "library", "org.gradle.usage": "java-api",
+           "org.jetbrains.kotlin.platform.type": "androidJvm""#,
+        "",
+    )]);
+    let parsed = module::parse(&json).expect("the fixture is valid Gradle Module Metadata");
+
+    assert!(
+        Criteria::for_target(KotlinTarget::Jvm)
+            .choose(&parsed, "com.example:lib:1.0.0")
+            .is_err(),
+        "an Android library is not a desktop jar, so the compatibility runs one way only"
+    );
+}

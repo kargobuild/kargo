@@ -5,8 +5,9 @@
 //! single `<dependency>` element: its scope, its exclusions, and whether it
 //! survives the ones it inherited.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
+use kargo_core::lockfile::Selection;
 use kargo_core::target::KotlinTarget;
 use kargo_maven::pom::{Dependency, Pom};
 
@@ -22,10 +23,9 @@ pub(super) struct QueueEntry {
     /// The targets this coordinate is being resolved for. Narrows when a
     /// multiplatform dependency sends them to different platform artifacts.
     pub targets: Vec<KotlinTarget>,
-    /// The variant each target chose, by target name. Empty unless Gradle
-    /// Module Metadata is what named this coordinate -- see
-    /// [`redirected_to`](QueueEntry::redirected_to).
-    pub variants: BTreeMap<String, String>,
+    /// What variant selection decided, where it is what named this
+    /// coordinate.
+    pub selection: Option<Selection>,
     /// How many redirects led here, which is what bounds a module pointing at
     /// a module pointing back.
     pub hops: usize,
@@ -104,8 +104,25 @@ impl QueueEntry {
     }
 
     /// The same request, serving only the targets that stayed here.
+    ///
+    /// The variants go with them: a selection recorded for a target that
+    /// resolved somewhere else describes a different artifact.
     pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
-        Self { targets, ..self }
+        let selection = self.selection.map(|selection| Selection {
+            variants: targets
+                .iter()
+                .filter_map(|target| {
+                    let name = target.to_string();
+                    Some((name.clone(), selection.variants.get(&name)?.clone()))
+                })
+                .collect(),
+            ..selection
+        });
+        Self {
+            targets,
+            selection,
+            ..self
+        }
     }
 }
 

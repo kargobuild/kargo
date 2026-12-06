@@ -59,19 +59,32 @@ pub struct LockedPackage {
     /// What it publishes. Omitted for a jar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packaging: Option<String>,
-    /// The Gradle Module Metadata variant each target chose, by target name.
+    /// What variant selection decided, where it is what named this
+    /// coordinate.
     ///
-    /// Recorded only where that metadata is what named this coordinate: a
-    /// multiplatform dependency publishes a variant per platform pointing at a
-    /// per-platform artifact, and which one a target took is not re-derivable
-    /// from any POM. A coordinate the POMs name anyway has nothing to record,
-    /// which is why the table is absent from most entries.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub variants: BTreeMap<String, String>,
+    /// Absent for everything a POM named by itself, which is almost
+    /// everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
     /// What this package pulled in, recorded so the graph can be rebuilt
     /// from the lockfile without reaching a repository.
     #[serde(default)]
     pub dependencies: Vec<LockedDependencyRef>,
+}
+
+/// How a multiplatform dependency became this coordinate.
+///
+/// A multiplatform library publishes a variant per platform pointing at a
+/// per-platform artifact. Neither half of that is re-derivable from a POM: the
+/// coordinate a declaration resolved to, so a freshness check can still
+/// recognise what the manifest asked for, and the variant each target took.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Selection {
+    /// The `group:artifact:version` whose declaration this coordinate answers.
+    pub from: String,
+    /// The variant each target chose, by target name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variants: BTreeMap<String, String>,
 }
 
 /// A reference to a transitive dependency within the lockfile.
@@ -178,7 +191,7 @@ impl Lockfile {
                 scope: p.scope,
                 targets: p.targets,
                 packaging: p.packaging,
-                variants: p.variants,
+                selection: p.selection,
                 dependencies: p
                     .dependencies
                     .into_iter()
@@ -200,16 +213,21 @@ impl Lockfile {
     ///
     /// `declared` is a list of `(group, artifact, version)` from the manifest.
     pub fn is_up_to_date(&self, declared: &[(String, String, String)]) -> bool {
-        for (group, artifact, version) in declared {
-            let found = self
-                .package
-                .iter()
-                .any(|p| &p.group == group && &p.name == artifact && &p.version == version);
-            if !found {
-                return false;
-            }
-        }
-        true
+        declared.iter().all(|coordinate| self.answers(coordinate))
+    }
+
+    /// Whether anything in the file answers a declared coordinate, as itself
+    /// or as the artifact variant selection resolved it to.
+    ///
+    /// The second case is not a nicety: a multiplatform declaration resolves
+    /// to a per-platform coordinate, so looking only for the declared one
+    /// finds nothing and every build resolves the graph again.
+    fn answers(&self, (group, artifact, version): &(String, String, String)) -> bool {
+        let coordinate = format!("{group}:{artifact}:{version}");
+        self.package.iter().any(|p| {
+            (&p.group, &p.name, &p.version) == (group, artifact, version)
+                || p.selection.as_ref().is_some_and(|s| s.from == coordinate)
+        })
     }
 
     /// Look up a locked version for a given `group:artifact`.
@@ -251,9 +269,8 @@ pub struct ResolvedPackageInfo {
     pub targets: Vec<String>,
     /// What it publishes.
     pub packaging: Option<String>,
-    /// The variant each target chose, where variant selection named the
-    /// coordinate.
-    pub variants: BTreeMap<String, String>,
+    /// What variant selection decided, where it named the coordinate.
+    pub selection: Option<Selection>,
     /// Dependencies as `(group, artifact, version)` tuples.
     pub dependencies: Vec<(String, String, String)>,
 }

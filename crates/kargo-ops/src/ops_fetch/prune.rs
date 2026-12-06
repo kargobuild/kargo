@@ -130,7 +130,7 @@ mod tests {
             checksum: None,
             dependencies: vec![],
             targets: vec![],
-            variants: Default::default(),
+            selection: None,
         });
         store_a_jar(&own);
 
@@ -160,7 +160,7 @@ mod tests {
             checksum: None,
             dependencies: vec![],
             targets: vec![],
-            variants: Default::default(),
+            selection: None,
         });
         own.put_jar(
             crate::ops_test::JUNIT_PLATFORM_GROUP,

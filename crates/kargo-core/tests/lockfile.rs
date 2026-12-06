@@ -1,8 +1,6 @@
 //! Lockfile generation, ordering, staleness and the TOML round trip.
 
-use std::collections::BTreeMap;
-
-use kargo_core::lockfile::{LockedDependencyRef, LockedPackage, Lockfile, ResolvedPackageInfo};
+use kargo_core::lockfile::{LockedDependencyRef, LockedPackage, Lockfile, ResolvedPackageInfo, Selection};
 
 #[test]
 fn round_trip_serialize_deserialize() {
@@ -21,7 +19,7 @@ fn round_trip_serialize_deserialize() {
                 group: "org.jetbrains".to_string(),
                 version: "24.0.0".to_string(),
             }],
-            variants: Default::default(),
+            selection: None,
         }],
     };
 
@@ -61,7 +59,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            variants: Default::default(),
+            selection: None,
         },
         ResolvedPackageInfo {
             group: "org.a".to_string(),
@@ -73,7 +71,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![("org.z".into(), "z-lib".into(), "1.0".into())],
-            variants: Default::default(),
+            selection: None,
         },
     ];
 
@@ -99,7 +97,7 @@ fn generate_round_trips_through_toml() {
         targets: vec!["jvm".to_string()],
         packaging: None,
         dependencies: vec![],
-        variants: Default::default(),
+        selection: None,
     }]);
 
     let toml_str = lf.to_string_pretty().unwrap();
@@ -121,7 +119,7 @@ fn is_up_to_date_check() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            variants: Default::default(),
+            selection: None,
         }],
     };
 
@@ -142,7 +140,7 @@ fn locked_version_lookup() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            variants: Default::default(),
+            selection: None,
         }],
     };
 
@@ -167,7 +165,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            variants: Default::default(),
+            selection: None,
         }],
     };
 
@@ -262,7 +260,7 @@ fn serializing_round_trips_through_a_string() {
             targets: vec!["jvm".into()],
             packaging: None,
             dependencies: vec![],
-            variants: Default::default(),
+            selection: None,
         }],
     };
 
@@ -298,7 +296,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                variants: Default::default(),
+                selection: None,
             },
             LockedPackage {
                 name: "b".into(),
@@ -310,7 +308,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                variants: Default::default(),
+                selection: None,
             },
         ],
     };
@@ -331,7 +329,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
         targets: vec![],
         packaging: None,
         dependencies: vec![],
-        variants: Default::default(),
+        selection: None,
     }
 }
 
@@ -436,10 +434,13 @@ fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
         checksum: None,
         targets: targets.iter().map(|t| (*t).to_string()).collect(),
         packaging: None,
-        variants: variants
-            .iter()
-            .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
-            .collect(),
+        selection: (!variants.is_empty()).then(|| Selection {
+            from: "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string(),
+            variants: variants
+                .iter()
+                .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
+                .collect(),
+        }),
         dependencies: vec![],
     }])
 }
@@ -452,7 +453,11 @@ fn a_selected_variant_survives_the_toml_round_trip() {
     let read: Lockfile = toml::from_str(&text).expect("and reads back");
 
     assert_eq!(
-        read.package[0].variants.get("jvm").map(String::as_str),
+        read.package[0]
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
         Some("jvmApiElements-published"),
         "the variant is the only record of why this coordinate and not the one the POM named"
     );
@@ -466,7 +471,7 @@ fn a_package_with_no_variant_selection_writes_no_table() {
     let text = lockfile.to_string_pretty().expect("the lockfile serializes");
 
     assert!(
-        !text.contains("variants"),
+        !text.contains("selection"),
         "almost nothing has a variant to record, and writing an empty table for each would          churn every lockfile in the ecosystem: {text}"
     );
 }
@@ -481,5 +486,35 @@ version = \"33.0.0-jre\"
 
     let read: Lockfile = toml::from_str(text).expect("the field is optional");
 
-    assert_eq!(read.package[0].variants, BTreeMap::new());
+    assert!(read.package[0].selection.is_none());
+}
+
+#[test]
+fn a_declaration_variant_selection_placed_elsewhere_is_still_up_to_date() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+    let declared = [(
+        "org.jetbrains.kotlinx".to_string(),
+        "kotlinx-coroutines-core".to_string(),
+        "1.11.0".to_string(),
+    )];
+
+    assert!(
+        lockfile.is_up_to_date(&declared),
+        "the manifest names the root coordinate and the lockfile records the platform artifact;          looking only for the declared one makes every build resolve the graph again"
+    );
+}
+
+#[test]
+fn a_declaration_at_another_version_than_the_selection_is_not_up_to_date() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+    let declared = [(
+        "org.jetbrains.kotlinx".to_string(),
+        "kotlinx-coroutines-core".to_string(),
+        "1.12.0".to_string(),
+    )];
+
+    assert!(
+        !lockfile.is_up_to_date(&declared),
+        "the selection records which version was declared when it was made, so a bump still          invalidates the lock"
+    );
 }

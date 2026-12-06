@@ -416,7 +416,7 @@ mod tests {
             checksum: None,
             dependencies: vec![],
             targets: vec![],
-            variants: Default::default(),
+            selection: None,
         }
     }
 

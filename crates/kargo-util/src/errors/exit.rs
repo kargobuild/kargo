@@ -40,7 +40,10 @@ impl KargoError {
             | Self::AlreadyExists { .. }
             | Self::MainClassNotFound => EXIT_MANIFEST,
 
-            Self::Resolution { .. } | Self::DependencyNotFound { .. } | Self::NoVariant { .. } => EXIT_RESOLUTION,
+            Self::Resolution { .. }
+            | Self::DependencyNotFound { .. }
+            | Self::NoVariant { .. }
+            | Self::VariantRedirects { .. } => EXIT_RESOLUTION,
 
             Self::Network { .. }
             | Self::MavenMetadata { .. }

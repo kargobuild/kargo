@@ -37,7 +37,7 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         checksum: None,
         dependencies: vec![],
         targets: vec![],
-        variants: Default::default(),
+        selection: None,
     }
 }
 
@@ -64,7 +64,7 @@ fn locked(group: &str, name: &str, version: &str, checksum: Option<&str>) -> Loc
         targets: vec![],
         packaging: None,
         dependencies: vec![],
-        variants: Default::default(),
+        selection: None,
     }
 }
 

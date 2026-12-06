@@ -84,7 +84,7 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
     // and a build does not fetch dev-dependencies, so anything
     // this fetch brings in has to be assembled in.
     if ensure_dev_dependencies(project_dir, &build).await? {
-        build.classpath = kargo_compiler::classpath::assemble(project_dir, &build.lockfile);
+        build.classpath = kargo_compiler::classpath::assemble(project_dir, build.target, &build.lockfile);
     }
 
     let config = crate::ops_setup::load_config();

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use kargo_core::dependency::AAR_PACKAGING;
 use kargo_core::lockfile::{LockedPackage, Lockfile};
+use kargo_core::target::KotlinTarget;
 
 const GROUP: &str = "androidx.appcompat";
 const ARTIFACT: &str = "appcompat";
@@ -21,7 +22,7 @@ fn locked(group: &str, name: &str, packaging: Option<&str>) -> LockedPackage {
         targets: Vec::new(),
         packaging: packaging.map(str::to_string),
         dependencies: Vec::new(),
-        variants: Default::default(),
+        selection: None,
     }
 }
 
@@ -68,7 +69,7 @@ fn an_aar_dependency_contributes_its_classes_jar_and_keeps_the_rest() {
         ],
     };
 
-    let cp = kargo_compiler::classpath::assemble(root, &lockfile);
+    let cp = kargo_compiler::classpath::assemble(root, KotlinTarget::Jvm, &lockfile);
 
     let names: Vec<String> = cp
         .compile_jars

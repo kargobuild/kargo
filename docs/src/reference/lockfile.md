@@ -21,7 +21,10 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 targets = ["jvm"]
 
-[package.variants]
+[package.selection]
+from = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"
+
+[package.selection.variants]
 jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
@@ -52,21 +55,28 @@ targets = ["jvm", "ios-arm64"]
 | `targets` | list | Targets whose graph includes this package. Absent means all of them. |
 | `packaging` | string | What the package publishes, when that is not a jar: `aar` for an Android library. |
 
-### `[package.variants]`
+### `[package.selection]`
 
-One entry per target, naming the variant that target takes, for a package a
-multiplatform coordinate resolved to. A library like
+Present on a package a multiplatform coordinate resolved to. A library like
 `org.jetbrains.kotlinx:kotlinx-coroutines-core` publishes a variant per
-platform, each pointing at a per-platform artifact; nothing in any POM records
-which one a target took, so the lockfile does.
+platform, each pointing at a per-platform artifact, and neither half of that is
+recorded in any POM:
+
+| Field | Type | Description |
+|---|---|---|
+| `from` | string | The `group:artifact:version` whose declaration this coordinate answers. It is what lets a build recognise that the lockfile already covers what your manifest asks for. |
+| `variants` | table | The variant each target took, by target name. |
 
 ```toml
-[package.variants]
+[package.selection]
+from = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"
+
+[package.selection.variants]
 jvm = "jvmApiElements-published"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
 
-The table is absent for everything a POM named by itself, which is almost
+The section is absent for everything a POM named by itself, which is almost
 everything.
 
 ### `[[package.dependencies]]`

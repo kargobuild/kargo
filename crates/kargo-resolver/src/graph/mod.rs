@@ -25,9 +25,9 @@ pub struct ResolvedNode {
     /// The targets that need it, when variant selection narrowed it to some
     /// of them. Empty means all of them.
     pub targets: Vec<String>,
-    /// The Gradle Module Metadata variant each of those targets chose, by
-    /// target name. Empty unless that metadata is what named this coordinate.
-    pub variants: std::collections::BTreeMap<String, String>,
+    /// What variant selection decided, where it is what named this
+    /// coordinate.
+    pub selection: Option<kargo_core::lockfile::Selection>,
 }
 
 impl ResolvedNode {
@@ -41,6 +41,14 @@ impl fmt::Display for ResolvedNode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}:{}", self.group, self.artifact, self.version)
     }
+}
+
+/// What one path to a node needs it for.
+pub struct Reach {
+    /// Target names. Empty means every target the project has.
+    pub targets: Vec<String>,
+    /// What variant selection decided on this path, if it decided anything.
+    pub selection: Option<kargo_core::lockfile::Selection>,
 }
 
 /// Edge label in the dependency graph.
@@ -111,24 +119,45 @@ impl Graph {
         self.graph[idx].scope = scope;
     }
 
-    /// Add the targets another path to a placed node needs it for.
+    /// Add what another path to a placed node needs it for: its targets, and
+    /// the variants they chose.
     ///
     /// Nearest-wins keeps one node per coordinate, so a dependency two
     /// platforms share is reached twice and the second path would otherwise be
-    /// dropped along with the targets it brought. An empty list means every
+    /// dropped along with what it brought. An empty target list means every
     /// target, and absorbs whatever was recorded before it.
-    pub fn merge_targets(&mut self, idx: NodeIndex, extra: Vec<String>) {
-        let targets = &mut self.graph[idx].targets;
-        if targets.is_empty() {
-            return;
+    ///
+    /// Returns whether the node now covers more than it did, which is what
+    /// tells a caller its subtree has to be resolved again.
+    pub fn merge_reach(&mut self, idx: NodeIndex, reach: Reach) -> bool {
+        let node = &mut self.graph[idx];
+        let mut grew = false;
+        if let Some(reached_as) = reach.selection {
+            match node.selection.as_mut() {
+                None => {
+                    node.selection = Some(reached_as);
+                    grew = true;
+                }
+                Some(recorded) => {
+                    for (target, variant) in reached_as.variants {
+                        grew |= recorded.variants.insert(target, variant).is_none();
+                    }
+                }
+            }
         }
-        if extra.is_empty() {
-            targets.clear();
-            return;
+
+        if node.targets.is_empty() {
+            return grew;
         }
-        targets.extend(extra);
-        targets.sort();
-        targets.dedup();
+        if reach.targets.is_empty() {
+            node.targets.clear();
+            return true;
+        }
+        let before = node.targets.len();
+        node.targets.extend(reach.targets);
+        node.targets.sort();
+        node.targets.dedup();
+        grew || node.targets.len() != before
     }
 
     /// All resolved nodes (excluding root).
