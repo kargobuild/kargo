@@ -272,3 +272,35 @@ fn a_target_the_module_does_not_publish_for_is_an_error_naming_what_it_does() {
         "and the variants there are, so the reader can see what the library does publish: {report}"
     );
 }
+
+#[test]
+fn an_android_target_takes_a_standard_jvm_variant_when_that_is_all_there_is() {
+    let json = module(&[variant(
+        "jvmApiElements",
+        r#""org.gradle.category": "library", "org.gradle.usage": "java-api",
+           "org.gradle.jvm.environment": "standard-jvm",
+           "org.jetbrains.kotlin.platform.type": "jvm""#,
+        "",
+    )]);
+
+    assert_eq!(
+        chosen(&json, KotlinTarget::Android),
+        "jvmApiElements",
+        "kotlin-stdlib publishes exactly this and every Android project depends on it; the          environment ranks the candidates rather than ruling them out"
+    );
+}
+
+#[test]
+fn a_module_publishing_only_runtime_variants_still_resolves() {
+    let json = module(&[variant(
+        "runtimeElements",
+        r#""org.gradle.category": "library", "org.gradle.usage": "java-runtime""#,
+        "",
+    )]);
+
+    assert_eq!(
+        chosen(&json, KotlinTarget::Jvm),
+        "runtimeElements",
+        "Kargo compiles against one classpath, so a library that publishes no API variant is          still the jar a POM would have resolved"
+    );
+}

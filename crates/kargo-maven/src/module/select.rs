@@ -1,10 +1,9 @@
 //! Matching a module's variants against the target being built.
 //!
-//! Gradle resolves variants by negotiating over an open set of attributes. The
-//! three that decide which platform artifact a Kotlin build takes are
-//! [`CATEGORY`], [`USAGE`] and [`PLATFORM_TYPE`], plus one discriminator per
-//! platform family: `jvm` splits into the standard JVM and Android, `native`
-//! into one target per architecture, and `wasm` into its two hosts.
+//! Gradle negotiates attributes in two stages, and conflating them rejects
+//! artifacts that work: incompatible values rule a variant out, and what is
+//! left is then ranked by preference. [`Criteria::can_consume`] is the first,
+//! [`Criteria::preferred`] the second.
 
 use kargo_core::target::KotlinTarget;
 
@@ -12,7 +11,7 @@ use super::{Module, Variant};
 
 /// `org.gradle.category`: whether the variant publishes a library at all.
 pub(super) const CATEGORY: &str = "org.gradle.category";
-/// The only [`CATEGORY`] resolution consumes. Documentation and platforms are
+/// The only [`CATEGORY`] resolution consumes; documentation and platforms are
 /// published as variants too.
 pub(super) const LIBRARY: &str = "library";
 /// `org.gradle.usage`: which classpath the variant belongs on.
@@ -70,13 +69,13 @@ impl Criteria {
     /// `KargoError::NoVariant`, naming every variant the module publishes,
     /// when it offers libraries but none this target can consume.
     pub fn choose<'m>(&self, module: &'m Module, coordinate: &str) -> miette::Result<Option<&'m Variant>> {
-        if module.library_variants().next().is_none() {
+        let libraries: Vec<&'m Variant> = module.library_variants().collect();
+        if libraries.is_empty() {
             return Ok(None);
         }
 
-        let mut matching = module.library_variants().filter(|variant| self.accepts(variant));
-
-        let Some(chosen) = matching.next() else {
+        let consumable: Vec<&'m Variant> = libraries.into_iter().filter(|v| self.can_consume(v)).collect();
+        let Some(chosen) = self.preferred(&consumable) else {
             return Err(kargo_util::errors::KargoError::NoVariant {
                 coordinate: coordinate.to_string(),
                 target: self.target.to_string(),
@@ -84,21 +83,15 @@ impl Criteria {
             }
             .into());
         };
-
-        if let Some(also) = matching.next() {
-            tracing::debug!(
-                "{coordinate} offers both {} and {} to {}; taking {}",
-                chosen.name,
-                also.name,
-                self.target,
-                chosen.name
-            );
-        }
         Ok(Some(chosen))
     }
 
-    fn accepts(&self, variant: &Variant) -> bool {
-        self.platform_matches(variant) && usage_matches(variant) && self.discriminators_match(variant)
+    // The attributes whose values make a variant unusable rather than merely
+    // second choice.
+    fn can_consume(&self, variant: &Variant) -> bool {
+        self.platform_matches(variant)
+            && agrees(variant, NATIVE_TARGET, self.native_target)
+            && agrees(variant, WASM_TARGET, self.wasm_target)
     }
 
     // Every plain Java library on Central omits the Kotlin platform attribute.
@@ -109,11 +102,25 @@ impl Criteria {
         }
     }
 
-    // A declared discriminator has to agree; an absent one is not a disagreement.
-    fn discriminators_match(&self, variant: &Variant) -> bool {
-        agrees(variant, JVM_ENVIRONMENT, self.jvm_environment)
-            && agrees(variant, NATIVE_TARGET, self.native_target)
-            && agrees(variant, WASM_TARGET, self.wasm_target)
+    // Narrowed in the order the preferences rank: the API of a dependency is
+    // what compiling against it reads, and a library built for this target's
+    // environment beats one that merely runs in it.
+    fn preferred<'m>(&self, consumable: &[&'m Variant]) -> Option<&'m Variant> {
+        let api = keep(consumable, is_api);
+        let built_for = keep(&api, |variant| {
+            variant.attribute(JVM_ENVIRONMENT).as_deref() == self.jvm_environment
+        });
+        built_for.first().copied()
+    }
+}
+
+// Narrowing to nothing means no candidate is better than another, which leaves
+// the ranking where it was rather than rejecting them all.
+fn keep<'m>(candidates: &[&'m Variant], wanted: impl Fn(&Variant) -> bool) -> Vec<&'m Variant> {
+    let narrowed: Vec<&'m Variant> = candidates.iter().copied().filter(|v| wanted(v)).collect();
+    match narrowed.is_empty() {
+        true => candidates.to_vec(),
+        false => narrowed,
     }
 }
 
@@ -124,7 +131,7 @@ fn agrees(variant: &Variant, attribute: &str, expected: Option<&str>) -> bool {
     }
 }
 
-fn usage_matches(variant: &Variant) -> bool {
+fn is_api(variant: &Variant) -> bool {
     variant
         .attribute(USAGE)
         .is_some_and(|usage| API_USAGES.contains(&usage.as_str()))

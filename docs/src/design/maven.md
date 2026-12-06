@@ -52,11 +52,16 @@ your manifest resolves to the right artifact per platform:
 ktor-client-core = "io.ktor:ktor-client-core:3.1.1"
 ```
 
-Three attributes decide it: the Kotlin platform (`jvm`, `js`, `native`, `wasm`,
-plus the architecture for native and the host for wasm), the usage — the API of
-a dependency is what you compile against — and the category, so sources and
-BOMs are never mistaken for the library. On the JVM, the environment attribute
-is what separates a library's standard-JVM build from its Android build.
+What rules a variant out is the platform: the Kotlin platform it was built for
+(`jvm`, `js`, `native`, `wasm`), down to the architecture for native and the
+host for wasm, plus the category, so sources and BOMs are never mistaken for the
+library.
+
+What ranks the rest is preference. The API of a dependency is what you compile
+against, so an API variant wins; then the JVM environment, which is how an
+Android build gets a library's Android build where there is one. Where there is
+not — `kotlin-stdlib` publishes one JVM variant for everybody — the Android
+build takes it, the way Gradle does.
 
 `Kargo.lock` records the variant each target took; see the
 [lockfile format](../reference/lockfile.md#packagevariants).
