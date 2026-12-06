@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kargo_util::errors::KargoError;
 use kargo_util::fs::dir_size as util_dir_size;
@@ -25,6 +26,26 @@ const MARKER_FILE: &str = ".kargo-cache-marker";
 // The limit when `[cache] max-size` names none: 10GB, as
 // `docs/src/reference/config.md` states.
 const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+
+// One lock for the process, not a field: a build compiles several units at
+// once and each one makes its own `BuildCache` over the same root, so a field
+// would guard one unit against itself.
+//
+// `put` publishes an entry in two steps -- copy the tree, then write the
+// marker -- and `evict_if_needed` takes the oldest entries first, which an
+// entry still being copied is: it has no marker, so it dates to zero. Unlocked,
+// one unit could evict another's half-copied entry while the copy recreates the
+// directories it walks into, and the copy would then mark a short entry
+// complete for every later build to restore as a hit. It is also what keeps two
+// units' size deltas from landing on top of each other.
+static EXCLUSIVE: Mutex<()> = Mutex::new(());
+
+// A poisoned lock means a unit panicked inside a cache operation. The entry it
+// was writing has no marker and so is not a hit, and a cache is not worth
+// failing a build over, so the next caller takes it as it is.
+fn exclusive() -> MutexGuard<'static, ()> {
+    EXCLUSIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Local build cache backed by the filesystem.
 pub struct BuildCache {
@@ -97,6 +118,10 @@ impl BuildCache {
     ///
     /// Does nothing at all when [`writing`](Self::writing) is off.
     ///
+    /// Holds [`EXCLUSIVE`] for the copy and the eviction that follows it, so
+    /// the compile it belongs to is already over by the time another unit
+    /// waits on this.
+    ///
     /// # Errors
     ///
     /// `KargoError::Io` if the entry directory cannot be created or the classes
@@ -106,6 +131,7 @@ impl BuildCache {
             return Ok(());
         }
 
+        let _exclusive = exclusive();
         let entry_dir = self.entry_dir(fp);
 
         if is_complete(&entry_dir) {
@@ -142,6 +168,10 @@ impl BuildCache {
     /// `KargoError::Io` if the target cannot be emptied or the entry cannot be
     /// copied back. A cache miss is `Ok(false)`, not an error.
     pub fn restore(&self, fp: &Fingerprint, target_dir: &Path) -> miette::Result<bool> {
+        // Held across the read as well as the write: another unit's eviction
+        // deleting this entry mid-copy fails a build that would otherwise have
+        // succeeded, and says nothing about the cache when it does.
+        let _exclusive = exclusive();
         let entry_dir = match self.get(fp) {
             Some(d) => d,
             None => return Ok(false),
@@ -420,5 +450,43 @@ mod tests {
             Some(recovered),
             "the recomputed total has to be written back, or the next build reads the stale one"
         );
+    }
+
+    #[test]
+    fn units_putting_at_once_do_not_lose_each_others_size() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let root = tmp.path().join("cache");
+        let classes = tmp.path().join("classes");
+        fs::create_dir_all(classes.join("nested")).expect("the temp dir is writable");
+        fs::write(classes.join("Main.class"), [0u8; 4096]).expect("the temp file is writable");
+        fs::write(classes.join("nested").join("Inner.class"), [0u8; 4096]).expect("writable");
+
+        // A build makes one of these per unit over the same root, which is why
+        // the lock cannot be a field: eight here stands in for eight units.
+        std::thread::scope(|scope| {
+            for unit in 0..8 {
+                let root = root.clone();
+                let classes = classes.clone();
+                scope.spawn(move || {
+                    let fp = Fingerprint {
+                        hash: format!("unit-{unit}"),
+                    };
+                    BuildCache::new(root, None)
+                        .put(&fp, &classes)
+                        .expect("the root is writable");
+                });
+            }
+        });
+
+        let cache = BuildCache::new(root, None);
+        let tracked = cache.read_tracked_size().expect("eight puts wrote a total");
+        assert_eq!(
+            tracked,
+            dir_size(&cache.root),
+            "each put reads the total, adds its own entry and writes it back, so two of them \
+             overlapping drop one of the two deltas and the cache then grows past its limit \
+             unnoticed"
+        );
+        assert_eq!(cache.entry_count(), 8, "every unit's entry has to be there");
     }
 }

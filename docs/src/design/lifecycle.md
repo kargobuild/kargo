@@ -10,9 +10,9 @@ graph TD
     LOAD["1 · Load manifest"] --> VARIANTS["2 · Resolve variants"]
     VARIANTS --> RESOLVE["3 · Resolve dependencies"]
     RESOLVE --> FETCH["4 · Fetch artifacts"]
-    FETCH --> PLAN["5 · Plan the unit graph"]
-    PLAN --> CODEGEN["6 · Generate code"]
-    CODEGEN --> COMPILE["7 · Compile"]
+    FETCH --> CODEGEN["5 · Generate code"]
+    CODEGEN --> PLAN["6 · Plan the unit graph"]
+    PLAN --> COMPILE["7 · Compile"]
     COMPILE --> PACKAGE["8 · Package"]
 ```
 
@@ -46,35 +46,41 @@ Download whatever the lockfile names and is not already in `~/.kargo/cache/`,
 verifying checksums. `--offline` skips the network and fails if anything is
 missing.
 
-## 5. Plan the unit graph
+## 5. Generate code
 
-> ⚪ A list, not yet a graph: one unit per source set, compiled from
-> `commonMain` down, and `kargo test` does the same for the test sets
-> afterwards. Nothing yet overlaps two of them.
+`BuildConfig` from `[build-config]` and flavors, then [KSP and
+KAPT](../guide/manifest.md#annotation-processing) processors.
+
+Before the graph rather than after it, because the generated sources are part
+of what a unit compiles: a unit cannot be described, let alone fingerprinted,
+until they are on disk. That is also why generated code takes part in
+incremental builds correctly.
+
+## 6. Plan the unit graph
 
 Discover [source sets](../reference/source-sets.md) from the project layout and
 build a graph of [compilation units](../reference/glossary.md#compilation-unit).
-Each unit is one compiler invocation; edges are "must compile before".
+Each unit is one compiler invocation; edges are "must compile before". A graph
+with a cycle in it fails here, naming the source sets in the cycle, so nothing
+is compiled before the plan is known to be runnable.
+
+`kargo test` plans its test source sets the same way, after the main ones are
+built.
 
 Each unit is then fingerprinted — source hashes, dependency set, compiler
 arguments, compiler version, target — and units whose fingerprint is unchanged
 are dropped from the plan. See [Incremental Compilation](incremental.md).
-
-## 6. Generate code
-
-`BuildConfig` from `[build-config]` and flavors, then [KSP and
-KAPT](../guide/manifest.md#annotation-processing) processors. Generated sources
-are added to their units and included in the fingerprint, so generated code
-participates in incremental builds correctly.
 
 ## 7. Compile
 
 Surviving units are dispatched to the compiler backend for their target —
 `kotlinc`, `kotlinc-js`, or `kotlinc-native`.
 
-> ⚪ Compilation is single-threaded. The units compile one after another even
-> where nothing orders them, so `[build] jobs` bounds nothing today — see
-> [`jobs`](../reference/config.md#build).
+Units the graph does not order against each other are dispatched together, up
+to [`[build] jobs`](../reference/config.md#build) at a time. The first unit to
+fail is the one the build reports, and units that had not started do not start.
+A project with a single source set has one unit, so the limit has nothing to
+overlap there.
 
 A fingerprint miss checks the [build cache](../guide/build-cache.md) before
 actually compiling; a hit restores the output instead.

@@ -1,6 +1,6 @@
 # Incremental Compilation
 
-> **Status:** 🟢 Skipping whole units, the local build cache, and recompiling only what changed inside a unit all work. One unit is compiled per source set, each with its own fingerprint and cache entry. ⚪ Nothing is compiled in parallel: the units compile in chain order on one thread.
+> **Status:** 🟢 Skipping whole units, the local build cache, and recompiling only what changed inside a unit all work. One unit is compiled per source set, each with its own fingerprint and cache entry, and units that nothing orders compile at the same time up to `[build] jobs` of them. ⚪ Nothing is compiled in parallel inside one unit.
 
 Why a second `kargo build` finishes in milliseconds.
 
@@ -49,13 +49,14 @@ graph LR
 A change to `commonMain` invalidates everything downstream, while a change to
 `jvmMain` invalidates only `jvmMain` and `jvmTest`.
 
-> ⚪ Units compile one after another. The edges hold — a change to
-> `commonMain` recompiles what sits under it — but two units with no path
-> between them still wait for each other instead of compiling in parallel up
-> to `KARGO_JOBS`.
-
 That asymmetry is worth knowing when a build feels slower than it should. Code
 that changes often sits better in a platform source set than in `commonMain`.
+
+The graph is also the schedule. Two units with no path between them compile at
+the same time, up to `KARGO_JOBS` of them, and a unit with an edge into it
+waits for the unit on the other end to finish. A cycle — which takes a
+`depends-on` pointing back up the chain — is reported by source-set name
+before anything is compiled.
 
 ## Three levels of avoidance
 

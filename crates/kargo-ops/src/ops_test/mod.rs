@@ -109,12 +109,13 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
         daemon,
     };
 
-    let units = compile::assemble_units(&session, sets)?;
-    let files: usize = units.iter().map(|unit| unit.sources.len()).sum();
+    let plan = compile::plan(&session, sets)?;
+    let files: usize = plan.units().iter().map(|unit| unit.sources.len()).sum();
     ui::status("Compiling", &format!("{files} test source file(s)"));
-    for unit in &units {
-        compile::compile_if_stale(&session, unit)?;
-    }
+    kargo_compiler::job_queue::run(&plan, session.config.build.jobs as usize, |unit| {
+        compile::compile_if_stale(&session, unit)
+    })?;
+    let units = plan.into_units();
 
     // Counts what Kargo knows -- the files it compiled. The number of tests is
     // the launcher's to report, and it does, in a summary that now arrives as

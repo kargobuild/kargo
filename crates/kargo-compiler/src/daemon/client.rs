@@ -22,7 +22,9 @@
 //!   [`kotlinc::parse_diagnostics`](crate::kotlinc) reads. [`translate`] puts
 //!   them back, so there is one diagnostic parser rather than two.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use kargo_util::errors::KargoError;
@@ -162,14 +164,40 @@ pub fn ensure_running(invocation: &Invocation<'_>) -> bool {
         return true;
     }
 
-    match start(invocation) {
+    // One start per run directory, and the units behind it share its outcome.
+    // Two cold units would otherwise each launch a detached JVM over the same
+    // startup log, and the one that lost the race would hold its heap until the
+    // idle timeout. Serialising alone is not enough: a daemon that never
+    // advertises itself costs `READY_TIMEOUT` per unit, one wait after another,
+    // for a daemon that is not coming -- so a start that failed is remembered
+    // and not repeated.
+    let mut failed = FAILED.lock().unwrap_or_else(PoisonError::into_inner);
+    if super::has_run_file(run_dir) {
+        return true;
+    }
+    if failed.contains(run_dir) {
+        return false;
+    }
+
+    let started = match start(invocation) {
         Ok(()) => wait_until_ready(run_dir),
         Err(e) => {
             tracing::debug!("could not start a compiler daemon: {e}");
             false
         }
+    };
+    if !started {
+        failed.insert(run_dir.clone());
     }
+    started
 }
+
+// The run directories this process tried and failed to start a daemon in.
+// Only failures: a daemon that started advertises itself with a run file, and
+// remembering that it did would outlive the daemon itself -- `forget_stale`
+// drops the run file of one that stopped answering, and the next unit has to be
+// free to start another.
+static FAILED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 fn start(invocation: &Invocation<'_>) -> miette::Result<()> {
     let run_dir = &invocation.daemon.run_dir;
@@ -249,6 +277,13 @@ pub fn read(stdout: &str, stderr: &str) -> Outcome {
 /// own files stay: the marker says what the directory is for, and the
 /// initiator is what a daemon started here will watch.
 pub fn forget_stale(run_dir: &Path) {
+    // Whatever [`ensure_running`] remembered about a start that failed here no
+    // longer explains an empty directory, so the next unit is free to try
+    // again. Cleared here rather than wherever a run file is found, which would
+    // take the lock on every warm compile to answer a question this is the only
+    // thing that changes.
+    FAILED.lock().unwrap_or_else(PoisonError::into_inner).remove(run_dir);
+
     let Ok(entries) = std::fs::read_dir(run_dir) else {
         return;
     };
@@ -515,6 +550,52 @@ mod tests {
         assert!(
             !running,
             "no java to start one with is a slower build, and the caller takes the launcher"
+        );
+    }
+
+    /// `start` writes the initiator marker before it spawns, so whether the
+    /// file comes back is what says a second start was attempted.
+    ///
+    /// The cost of attempting one twice is not a wasted spawn but a wasted
+    /// wait: a daemon that never advertises itself takes `READY_TIMEOUT`, and
+    /// every unit behind the first would pay it again in turn.
+    #[test]
+    fn a_start_that_failed_is_not_attempted_again_for_the_units_behind_it() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let daemon = Daemon {
+            run_dir: tmp.path().join("run"),
+            ..daemon()
+        };
+        let attempt = || {
+            ensure_running(&Invocation {
+                kotlin_home: Path::new("/kotlin"),
+                jdk_home: Path::new("/no-such-jdk"),
+                daemon: &daemon,
+            })
+        };
+        let initiator = daemon.run_dir.join(INITIATOR);
+
+        assert!(!attempt(), "there is no java to start one with");
+        assert!(initiator.is_file(), "the first unit did attempt a start");
+        std::fs::remove_file(&initiator).expect("the temp file is removable");
+
+        assert!(!attempt(), "the second unit is told the same thing");
+
+        assert!(
+            !initiator.exists(),
+            "the second unit started another daemon, and on a start that times out rather than \
+             failing outright it would have waited the whole timeout again to do it"
+        );
+
+        // A start that timed out can still leave a daemon that advertises
+        // itself late, and dropping its run file is what makes the remembered
+        // failure a lie: without this the rest of the build takes the launcher.
+        forget_stale(&daemon.run_dir);
+
+        assert!(!attempt(), "there is still no java");
+        assert!(
+            initiator.is_file(),
+            "forgetting the run file is the one thing that makes a start worth trying again"
         );
     }
 

@@ -16,6 +16,7 @@ use kargo_compiler::fingerprint;
 use kargo_compiler::incremental::{self, Decision};
 use kargo_compiler::source_set_discovery::Files;
 use kargo_compiler::unit::{CompilationUnit, DiagnosticSeverity};
+use kargo_compiler::unit_graph;
 use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
@@ -57,12 +58,35 @@ pub(super) fn test_runtime_jars(session: &Session<'_>, compiles_against: &[PathB
     jars
 }
 
+/// One unit per test source set, ordered after the test sets it compiles
+/// against.
+///
+/// The main units are built before `kargo test` reaches this, so they are not
+/// in the plan: the only ordering left is between test sets.
+///
+/// # Errors
+///
+/// `KargoError::Manifest` if two test source sets claim one output directory,
+/// or if they depend on each other in a cycle.
+pub(super) fn plan(session: &Session<'_>, sets: Vec<Files>) -> miette::Result<unit_graph::Plan> {
+    let build = session.build;
+    unit_graph::UnitGraph::of(assemble_units(session, sets)?, |set| {
+        build
+            .discovered
+            .test_ancestors_of(set, build.target)
+            .iter()
+            .map(|ancestor| ancestor.name.clone())
+            .collect()
+    })
+    .plan()
+}
+
 /// Describe one unit per test source set that holds sources, in compile order.
 ///
 /// Each compiles against the main sets its own `depends_on` reaches, and
 /// against the test sets above it — not against every main set there is, which
 /// would put one platform's sources in another platform's fingerprint.
-pub(super) fn assemble_units(session: &Session<'_>, sets: Vec<Files>) -> miette::Result<Vec<CompilationUnit>> {
+fn assemble_units(session: &Session<'_>, sets: Vec<Files>) -> miette::Result<Vec<CompilationUnit>> {
     let build = session.build;
     let profile = build
         .manifest
@@ -180,19 +204,26 @@ fn invoke_compiler(session: &Session<'_>, unit: &CompilationUnit, sources: &[Pat
         return Ok(());
     }
 
-    for d in &output.diagnostics {
-        let severity = match d.severity {
-            DiagnosticSeverity::Error => "error",
-            DiagnosticSeverity::Warning => "warning",
-            DiagnosticSeverity::Info => "info",
-        };
-        ui::diagnostic(&format!("{severity}: {}", d.message));
-    }
+    ui::diagnostics(
+        &output
+            .diagnostics
+            .iter()
+            .map(|d| format!("{}: {}", severity(d.severity), d.message))
+            .collect::<Vec<_>>(),
+    );
 
     Err(KargoError::Compilation {
-        message: "the test sources failed to compile".into(),
+        message: format!("in {}, see the diagnostics above", unit.name),
     }
     .into())
+}
+
+fn severity(of: DiagnosticSeverity) -> &'static str {
+    match of {
+        DiagnosticSeverity::Error => "error",
+        DiagnosticSeverity::Warning => "warning",
+        DiagnosticSeverity::Info => "info",
+    }
 }
 
 #[cfg(test)]

@@ -109,6 +109,21 @@ fn clear(resources_dir: &Path) {
 // classes, so this marker is the packaging phase's and not any one unit's.
 const PACKAGE_MARKER: &str = "package";
 
+/// Forget what the jar was packaged from, so the next build packages again.
+///
+/// A build that fails has still written whatever the units that succeeded
+/// compiled, and it does not reach packaging, so the jar on disk no longer
+/// matches the classes beside it. The marker is resources and unit names, which
+/// a later build can match while the classes under them have moved: reverting
+/// the edit that broke the build leaves every unit current again, and the stale
+/// jar would be returned as though it were this build's.
+pub(super) fn invalidate(ctx: &crate::BuildContext) {
+    let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
+    if let Err(e) = fingerprint::save_resources(&fp_dir, PACKAGE_MARKER, "") {
+        tracing::warn!("could not invalidate the packaging marker: {e}");
+    }
+}
+
 /// What the jar on disk holds, against what this build would put in one.
 ///
 /// The units are part of it, not only the resources: a unit the build found
@@ -290,6 +305,44 @@ mod tests {
         assert!(
             ctx.build_dir.join("output").is_dir(),
             "the output directory is created before packaging is attempted"
+        );
+    }
+
+    /// A build that failed leaves the jar behind the classes beside it, and the
+    /// marker is resources and unit names, which a later build matches while
+    /// those classes have moved underneath it.
+    #[test]
+    fn a_failed_build_leaves_no_marker_for_the_next_one_to_match() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let ctx = fixture::context(tmp.path(), fixture::manifest(""));
+        let cache = kargo_maven::cache::LocalCache::new(tmp.path());
+        let opts = crate::ops_build::BuildOptions::default();
+        let units = [fixture::main_unit(&ctx)];
+        let jar = ctx.build_dir.join("output").join("demo-0.1.0.jar");
+        write(&jar, "packaged from the classes of a build ago");
+
+        // What the successful build before the failing one recorded.
+        Packaged::of(&ctx, &units, &[])
+            .mark()
+            .expect("the directory is writable");
+        assert!(
+            !Packaged::of(&ctx, &units, &[]).changed(),
+            "the marker has to match before the failure, or the test proves nothing"
+        );
+
+        invalidate(&ctx);
+
+        assert!(
+            Packaged::of(&ctx, &units, &[]).changed(),
+            "with every unit current again the jar would be handed back untouched, holding the \
+             classes of the build before the one that failed"
+        );
+        assert_eq!(
+            package_output(fixture::phase(&ctx, &cache, &opts), &units, &[], false)
+                .expect("nothing to package is not a failure"),
+            Some(jar),
+            "there is no jar tool under the temp dir, so the stale one is still reported -- the \
+             point is that packaging was reached at all"
         );
     }
 
