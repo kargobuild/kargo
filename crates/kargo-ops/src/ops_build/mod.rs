@@ -245,7 +245,7 @@ pub async fn build(project_dir: &Path, opts: &BuildOptions) -> miette::Result<Bu
         daemon: daemon.as_ref(),
         ..prepared.phase(&ctx, opts)
     };
-    let compilation = compile::run_main_compilation(phase)?;
+    let compilation = compile::run_main_compilation(phase).inspect_err(|_| package::invalidate(&ctx))?;
     let output_jar = package::package_output(
         phase,
         &compilation.units,

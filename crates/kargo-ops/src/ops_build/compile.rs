@@ -107,9 +107,28 @@ pub(super) struct Done {
     pub(super) incremental: bool,
 }
 
+fn compile_if_stale(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<Done> {
+    bring_up_to_date(phase, unit).map_err(|report| blamed_on(report, &unit.name))
+}
+
+// A cache that could not be read or a marker that could not be written arrives
+// from a layer that never knew which unit it was working for, and with several
+// in flight the message is the only thing that could say. Only these two
+// variants are re-tagged: every other one either names the unit already or
+// carries an exit code of its own, and `Fs` shares this one's.
+fn blamed_on(report: miette::Report, unit: &str) -> miette::Report {
+    match report.downcast_ref::<KargoError>() {
+        Some(KargoError::Io(_) | KargoError::Fs { .. }) => KargoError::Fs {
+            message: format!("{unit}: {report}"),
+        }
+        .into(),
+        _ => report,
+    }
+}
+
 // A unit the fingerprint says is current produces nothing, which is what the
 // caller reads as "up-to-date".
-fn compile_if_stale(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<Done> {
+fn bring_up_to_date(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<Done> {
     let ctx = phase.ctx;
     let kotlin_version = ctx.preflight.toolchain.version.to_string();
     let fp_dir = fingerprint::storage_dir(&ctx.project_dir, ctx.target.kebab_name(), &ctx.profile_name);
@@ -521,6 +540,50 @@ mod tests {
             compiled_or_fallback(outcome).is_none(),
             "`None` is what sends the caller to kotlinc; an error would fail a build that can \
              still be built"
+        );
+    }
+
+    #[test]
+    fn a_failure_with_no_context_of_its_own_is_blamed_on_its_unit() {
+        let io = KargoError::Io(std::io::Error::other("the cache entry could not be read"));
+
+        let blamed = blamed_on(io.into(), "jvmMain");
+
+        assert!(
+            format!("{blamed:?}").contains("jvmMain"),
+            "with several units in flight, a cache or marker failure names no unit at all and \
+             the message is the only thing that could: {blamed:?}"
+        );
+        assert_eq!(
+            blamed.downcast_ref::<KargoError>().map(KargoError::exit_code),
+            Some(kargo_util::errors::EXIT_FAILURE),
+            "`Fs` is used for the retag because it shares `Io`'s exit code, which is a \
+             documented interface"
+        );
+    }
+
+    #[test]
+    fn a_failure_that_already_names_its_unit_is_left_alone() {
+        let compilation = KargoError::Compilation {
+            message: "in jvmMain, see the diagnostics above".to_string(),
+        };
+        let spawn = KargoError::ProcessSpawn {
+            program: "kotlinc".to_string(),
+            message: "not found".to_string(),
+        };
+
+        let left = blamed_on(compilation.into(), "jvmMain");
+        let toolchain = blamed_on(spawn.into(), "jvmMain");
+
+        assert!(
+            !format!("{left:?}").contains("jvmMain, see the diagnostics above: in jvmMain"),
+            "the compiler's own failure already names the unit: {left:?}"
+        );
+        assert_eq!(
+            toolchain.downcast_ref::<KargoError>().map(KargoError::exit_code),
+            Some(kargo_util::errors::EXIT_TOOLCHAIN),
+            "retagging a variant with an exit code of its own would report a missing compiler \
+             as a plain failure"
         );
     }
 

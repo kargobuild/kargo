@@ -23,6 +23,7 @@
 //!   them back, so there is one diagnostic parser rather than two.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use kargo_util::errors::KargoError;
@@ -162,6 +163,15 @@ pub fn ensure_running(invocation: &Invocation<'_>) -> bool {
         return true;
     }
 
+    // Two units compiling at once both see a cold run directory. Without
+    // this each launches its own detached JVM over the same startup log, and
+    // the one that loses the race holds its heap until the idle timeout; the
+    // second one in finds the run file the first waited for.
+    let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    if super::has_run_file(run_dir) {
+        return true;
+    }
+
     match start(invocation) {
         Ok(()) => wait_until_ready(run_dir),
         Err(e) => {
@@ -170,6 +180,10 @@ pub fn ensure_running(invocation: &Invocation<'_>) -> bool {
         }
     }
 }
+
+// A build uses one daemon identity, so one lock covers it rather than a map
+// keyed by run directory.
+static STARTING: Mutex<()> = Mutex::new(());
 
 fn start(invocation: &Invocation<'_>) -> miette::Result<()> {
     let run_dir = &invocation.daemon.run_dir;
