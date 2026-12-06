@@ -1,5 +1,3 @@
-//! Completions command implementation.
-
 use clap::CommandFactory;
 use clap_complete::Shell;
 use miette::Result;
@@ -10,11 +8,8 @@ use kargo_util::ui;
 
 use crate::cli::Cli;
 
-// The generators walk the whole command tree, which an unoptimized build
-// measured at between 512 KiB and 1 MiB of stack -- more than what is left of
-// the 1 MiB the main thread gets on `x86_64-pc-windows-msvc`, where it
-// overflowed the stack instead of printing anything. A thread stack is reserved
-// rather than committed, so asking for room costs address space and not memory.
+// Walking the command tree takes up to 1 MiB, which overflowed the main
+// thread's own 1 MiB on x86_64-pc-windows-msvc. Reserved, not committed.
 const RENDER_STACK: usize = 8 * 1024 * 1024;
 
 pub fn exec(shell: Shell, install: bool) -> Result<()> {
@@ -35,8 +30,7 @@ fn generate(shell: Shell) -> Result<String> {
         .spawn(move || render(shell))
         .map_err(KargoError::Io)?;
 
-    // A panic in the generator is a bug; resuming it here reports it the way it
-    // would have been reported without the thread in the way.
+    // Resumed so the thread does not swallow the report.
     Ok(worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
 }
 
@@ -51,8 +45,6 @@ fn render(shell: Shell) -> String {
     String::from_utf8_lossy(&script).into_owned()
 }
 
-// `ui::data` is the only path to stdout, and a completion script is exactly the
-// pipeable output stdout is reserved for.
 fn emit(script: &str) {
     for line in script.lines() {
         ui::data(line);
