@@ -90,9 +90,17 @@ pub struct Request<'a> {
     pub repos: &'a [Repository],
     /// Where downloaded POMs and jars are read from and written to.
     pub cache: &'a LocalCache,
-    /// The previous resolution, whose versions transitive dependencies keep
-    /// unless a direct dependency moved. `None` resolves from scratch.
+    /// The previous resolution. `None` resolves from scratch.
     pub lockfile: Option<&'a Lockfile>,
+    /// Whether the lockfile's versions pin this resolution, which transitive
+    /// dependencies keep unless a direct dependency moved.
+    ///
+    /// `false` re-resolves every version while still honouring the variant
+    /// placements the file recorded. That is what rebuilding the lockfile
+    /// wants: settling versions again is the point, and changing which
+    /// platform artifact a declaration resolved to because its metadata could
+    /// not be read is not.
+    pub pin_versions: bool,
     /// The HTTP client every fetch shares.
     pub client: &'a Client,
 }
@@ -125,7 +133,7 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
     let targets = declared_targets(manifest);
     let mut walk = walk::Walk::new(
         root,
-        reuse::locked_versions(&direct, request.lockfile),
+        reuse::recorded(&direct, request.lockfile, request.pin_versions),
         walk::Repos {
             client: request.client,
             repos: request.repos,

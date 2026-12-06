@@ -4,15 +4,86 @@
 //! below a direct dependency whose declaration moved -- bumping one can change
 //! what it pulls in, so its whole subtree has to come from POMs again.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use kargo_core::lockfile::Lockfile;
+use kargo_core::target::KotlinTarget;
 
 use super::Declared;
 
+/// What the previous lockfile answers for this resolution.
+pub(super) struct Recorded {
+    /// `group:artifact` -> the version it settled on, minus what a changed
+    /// declaration invalidated.
+    pub(super) versions: HashMap<String, String>,
+    /// The placements it recorded, by the coordinate whose declaration each
+    /// answered.
+    pub(super) placements: HashMap<String, Placed>,
+}
+
+/// A placement `Kargo.lock` already recorded.
+pub(super) struct Placed {
+    /// Maven group id of the coordinate the declaration resolved to.
+    pub(super) group: String,
+    /// Maven artifact id of it.
+    pub(super) artifact: String,
+    /// Its version.
+    pub(super) version: String,
+    /// The variant each target took, by target name.
+    pub(super) variants: BTreeMap<String, String>,
+}
+
+impl Placed {
+    /// Whether this placement speaks for every one of `targets`.
+    ///
+    /// A target added since the lockfile was written is not one it can answer
+    /// for, and guessing would record a variant nothing chose.
+    pub(super) fn covers(&self, targets: &[KotlinTarget]) -> bool {
+        targets
+            .iter()
+            .all(|target| self.variants.contains_key(&target.to_string()))
+    }
+}
+
+/// Everything the previous lockfile can still answer.
+///
+/// The placements are read whether or not the versions are: a resolution that
+/// re-settles every version still must not change a platform selection whose
+/// metadata it could not read.
+pub(super) fn recorded(direct: &[Declared], lockfile: Option<&Lockfile>, pin_versions: bool) -> Recorded {
+    Recorded {
+        versions: match pin_versions {
+            true => locked_versions(direct, lockfile),
+            false => HashMap::new(),
+        },
+        placements: recorded_placements(lockfile),
+    }
+}
+
+// Keyed on the full coordinate the declaration had, version included, so a
+// bumped declaration matches nothing and is resolved rather than replayed.
+fn recorded_placements(lockfile: Option<&Lockfile>) -> HashMap<String, Placed> {
+    let Some(lockfile) = lockfile else {
+        return HashMap::new();
+    };
+    lockfile
+        .dependencies()
+        .filter_map(|pkg| {
+            let selection = pkg.selection.as_ref()?;
+            let placed = Placed {
+                group: pkg.group.clone(),
+                artifact: pkg.name.clone(),
+                version: pkg.version.clone(),
+                variants: selection.variants.clone(),
+            };
+            Some((selection.from.clone(), placed))
+        })
+        .collect()
+}
+
 // A direct dependency whose manifest version moved invalidates its whole
 // subtree, so those keys are dropped from the index rather than reused.
-pub(super) fn locked_versions(direct: &[Declared], lockfile: Option<&Lockfile>) -> HashMap<String, String> {
+fn locked_versions(direct: &[Declared], lockfile: Option<&Lockfile>) -> HashMap<String, String> {
     let stale = compute_stale_keys(direct, lockfile);
     build_lock_index(lockfile)
         .into_iter()

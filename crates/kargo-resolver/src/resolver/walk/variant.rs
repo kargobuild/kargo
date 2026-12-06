@@ -112,7 +112,7 @@ impl Walk<'_> {
     // requeued there.
     pub(super) fn placed(&mut self, entry: QueueEntry) -> Option<QueueEntry> {
         let Some(module) = self.modules.get(&entry.coord_key()) else {
-            return Some(entry);
+            return self.replayed(entry);
         };
         // Accepting the coordinate here instead would put whatever the chain
         // last pointed at into the graph without ever asking whether this
@@ -155,6 +155,54 @@ impl Walk<'_> {
         }
 
         stays.map(|targets| entry.narrowed_to(targets))
+    }
+
+    // Metadata that cannot be reached is not evidence that a dependency stopped
+    // being multiplatform. `Kargo.lock` recorded which coordinate the
+    // declaration resolved to, so an outage replays that rather than resolving
+    // the POM's own coordinate and overwriting the record with it.
+    fn replayed(&mut self, entry: QueueEntry) -> Option<QueueEntry> {
+        let Some(recorded) = self.placements.get(&entry.coord_key()) else {
+            return Some(entry);
+        };
+        if !recorded.covers(&entry.targets) {
+            return Some(entry);
+        }
+        let placed = (
+            recorded.group.clone(),
+            recorded.artifact.clone(),
+            recorded.version.clone(),
+        );
+        if placed == (entry.group.clone(), entry.artifact.clone(), entry.version.clone()) {
+            return Some(entry);
+        }
+
+        let variants = recorded.variants.clone();
+        tracing::debug!(
+            "{} has no reachable module metadata; replaying the placement Kargo.lock recorded",
+            entry.coord_key()
+        );
+        let mut replayed = QueueEntry {
+            group: placed.0,
+            artifact: placed.1,
+            version: placed.2,
+            scope: entry.scope.clone(),
+            depth: entry.depth,
+            parent_key: entry.parent_key.clone(),
+            exclusions: entry.exclusions.clone(),
+            targets: entry.targets.clone(),
+            selection: Some(Selection {
+                from: entry.coord_key(),
+                variants,
+            }),
+            hops: entry.hops + 1,
+        };
+        if self.direct_keys.contains(&entry.key()) {
+            self.direct_keys.insert(replayed.key());
+        }
+        self.mediate(&mut replayed);
+        self.queue.push_front(replayed);
+        None
     }
 
     // A redirect names a coordinate of its own, so what `Kargo.lock` pinned for

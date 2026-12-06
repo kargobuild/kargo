@@ -94,6 +94,7 @@ async fn resolve_with(server: &MockServer, lockfile: Option<&Lockfile>) -> Resol
         repos: &repos,
         cache: &cache,
         lockfile,
+        pin_versions: true,
         client: &client,
     })
     .await

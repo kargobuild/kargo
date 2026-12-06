@@ -300,6 +300,7 @@ async fn resolve(server: &MockServer, manifest_body: &str) -> miette::Result<Res
         repos: &repos,
         cache: &cache,
         lockfile: None,
+        pin_versions: true,
         client: &client,
     })
     .await
@@ -569,5 +570,153 @@ async fn the_second_platform_to_reach_a_coordinate_still_gets_its_own_artifact()
         vec!["jvm"],
         "so the in-place artifact stays the JVM's alone: {:?}",
         artifact(&result, "shared").targets
+    );
+}
+
+fn as_lockfile(result: &ResolutionResult) -> kargo_core::lockfile::Lockfile {
+    kargo_core::lockfile::Lockfile::generate(
+        result
+            .artifacts
+            .iter()
+            .map(|a| kargo_core::lockfile::ResolvedPackageInfo {
+                group: a.group.clone(),
+                artifact: a.artifact.clone(),
+                version: a.version.clone(),
+                scope: Some(a.scope.clone()),
+                source: None,
+                checksum: None,
+                targets: a.targets.clone(),
+                packaging: None,
+                selection: a.selection.clone(),
+                dependencies: vec![],
+            })
+            .collect(),
+    )
+}
+
+async fn resolve_with(
+    server: &MockServer,
+    manifest_body: &str,
+    lockfile: Option<&kargo_core::lockfile::Lockfile>,
+) -> miette::Result<ResolutionResult> {
+    resolve_reusing(server, manifest_body, lockfile, true).await
+}
+
+async fn resolve_reusing(
+    server: &MockServer,
+    manifest_body: &str,
+    lockfile: Option<&kargo_core::lockfile::Lockfile>,
+    pin_versions: bool,
+) -> miette::Result<ResolutionResult> {
+    let manifest = Manifest::parse_toml(&format!(
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkotlin = \"2.3.0\"\n{manifest_body}"
+    ))
+    .expect("the test manifest is valid TOML");
+    let tmp = tempfile::tempdir().expect("a temp dir for the cache");
+    let cache = LocalCache::new(tmp.path());
+    let client = build_client().expect("the client builder is given no invalid option");
+    let repos = [Repository::from_entry("mock", &RepositoryEntry::Url(server.uri()))];
+
+    resolver::resolve(&Request {
+        manifest: &manifest,
+        repos: &repos,
+        cache: &cache,
+        lockfile,
+        pin_versions,
+        client: &client,
+    })
+    .await
+}
+
+// The same coordinates, with no module metadata to be had: a repository that
+// pruned it, a mirror that never carried it, or an outage. All three reach
+// placement the same way -- with nothing in hand.
+async fn without_metadata() -> MockServer {
+    let server = MockServer::start().await;
+    serve(&server, "lib", "pom", pom("lib", "1.0.0", true, &["lib-jvm"])).await;
+    serve(&server, "lib-jvm", "pom", pom("lib-jvm", "1.0.0", true, &[])).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn unreachable_metadata_replays_the_placement_the_lockfile_recorded() {
+    let served = repository().await;
+    let lock = as_lockfile(&resolve(&served, DECLARES_LIB).await.expect("every file is served"));
+
+    let outage = without_metadata().await;
+    let again = resolve_with(&outage, DECLARES_LIB, Some(&lock))
+        .await
+        .expect("the POMs are still served");
+
+    assert_eq!(
+        artifact(&again, "lib-jvm")
+            .selection
+            .as_ref()
+            .map(|s| s.from.as_str()),
+        Some("com.example:lib:1.0.0"),
+        "a lockfile exists to make resolution reproducible, so metadata that cannot be reached          must not quietly rewrite the coordinate a declaration resolved to"
+    );
+    assert!(
+        !names(&again).contains(&"lib"),
+        "and the root must not come back as a dependency of its own platform artifact: {:?}",
+        names(&again)
+    );
+}
+
+#[tokio::test]
+async fn unreachable_metadata_with_no_record_still_falls_back_to_the_pom() {
+    let outage = without_metadata().await;
+
+    let result = resolve_with(&outage, DECLARES_LIB, None)
+        .await
+        .expect("a POM-only graph is what a first resolution without metadata can answer");
+
+    assert!(
+        names(&result).contains(&"lib"),
+        "with nothing recorded there is nothing to replay, and the POM is the only answer: {:?}",
+        names(&result)
+    );
+}
+
+#[tokio::test]
+async fn a_bumped_declaration_is_not_replayed_from_the_old_placement() {
+    let served = repository().await;
+    let lock = as_lockfile(&resolve(&served, DECLARES_LIB).await.expect("every file is served"));
+
+    let outage = without_metadata().await;
+    let bumped = "
+[dependencies]
+lib = \"com.example:lib:2.0.0\"
+";
+    let result = resolve_with(&outage, bumped, Some(&lock)).await;
+
+    let names = result.map(|r| names(&r).iter().map(ToString::to_string).collect::<Vec<_>>());
+    assert!(
+        !names.unwrap_or_default().contains(&"lib-jvm".to_string()),
+        "the record is keyed on the coordinate it answered for, version included, so a bump          resolves rather than replaying a placement made for a different release"
+    );
+}
+
+#[tokio::test]
+async fn rebuilding_the_lockfile_keeps_a_selection_it_cannot_re_derive() {
+    let served = repository().await;
+    let lock = as_lockfile(&resolve(&served, DECLARES_LIB).await.expect("every file is served"));
+
+    let outage = without_metadata().await;
+    let again = resolve_reusing(&outage, DECLARES_LIB, Some(&lock), false)
+        .await
+        .expect("the POMs are still served");
+
+    assert_eq!(
+        artifact(&again, "lib-jvm")
+            .selection
+            .as_ref()
+            .map(|s| s.from.as_str()),
+        Some("com.example:lib:1.0.0"),
+        "`kargo lock` re-settles every version, which is its job, but rewriting which platform          artifact a declaration resolved to is not -- least of all because a `.module` could          not be read"
     );
 }

@@ -123,6 +123,7 @@ async fn resolve(server: &MockServer, dependencies: &str, lockfile: Option<&Lock
         repos: &repos,
         cache: &cache,
         lockfile,
+        pin_versions: true,
         client: &client,
     })
     .await

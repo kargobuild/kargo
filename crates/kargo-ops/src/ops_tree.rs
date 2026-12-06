@@ -270,6 +270,7 @@ pub async fn tree(project_root: &Path, opts: &TreeOptions) -> miette::Result<()>
         repos: &repos,
         cache: &cache,
         lockfile: existing_lock.as_ref(),
+        pin_versions: true,
         client: &client,
     })
     .await?;

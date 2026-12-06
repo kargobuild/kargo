@@ -142,6 +142,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
         repos: &repos,
         cache: &cache,
         lockfile: existing_lock.as_ref(),
+        pin_versions: true,
         client: &client,
     })
     .await?;

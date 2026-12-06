@@ -72,6 +72,9 @@ pub(super) struct Walk<'a> {
     /// must not override.
     direct_keys: HashSet<String>,
     locked: HashMap<String, String>,
+    /// The placements the previous lockfile recorded, which stand in for
+    /// metadata this run cannot reach.
+    placements: HashMap<String, super::reuse::Placed>,
     /// `package.kotlin`: the version every [`KOTLIN_RELEASE_GROUP`] artifact
     /// is aligned to. Already the authority for the stdlib the toolchain puts
     /// on the classpath, so letting Maven choose a second one is the
@@ -92,7 +95,7 @@ pub(super) struct Resolved {
 impl<'a> Walk<'a> {
     pub(super) fn new(
         root: ResolvedNode,
-        locked: HashMap<String, String>,
+        recorded: super::reuse::Recorded,
         repos: Repos<'a>,
         settings: &Settings<'_>,
     ) -> Self {
@@ -112,7 +115,8 @@ impl<'a> Walk<'a> {
             targets: settings.targets.to_vec(),
             failure: None,
             direct_keys: HashSet::new(),
-            locked,
+            locked: recorded.versions,
+            placements: recorded.placements,
             kotlin: settings.kotlin.to_string(),
             repos,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_FETCHES)),
