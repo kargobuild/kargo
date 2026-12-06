@@ -111,15 +111,21 @@ fn compile_if_stale(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<
     bring_up_to_date(phase, unit).map_err(|report| blamed_on(report, &unit.name))
 }
 
-// A cache that could not be read or a marker that could not be written arrives
-// from a layer that never knew which unit it was working for, and with several
-// in flight the message is the only thing that could say. Only these two
-// variants are re-tagged: every other one either names the unit already or
-// carries an exit code of its own, and `Fs` shares this one's.
+// A cache that could not be read, a marker that could not be written, a
+// compiler that could not be launched: each arrives from a layer that never
+// knew which unit it was working for, and with several in flight the message is
+// the only thing that could say. The variant is kept either way, because
+// `exit_code` reads it and those codes are a documented interface -- `Fs`
+// shares `Io`'s.
 fn blamed_on(report: miette::Report, unit: &str) -> miette::Report {
     match report.downcast_ref::<KargoError>() {
         Some(KargoError::Io(_) | KargoError::Fs { .. }) => KargoError::Fs {
             message: format!("{unit}: {report}"),
+        }
+        .into(),
+        Some(KargoError::ProcessSpawn { program, message }) => KargoError::ProcessSpawn {
+            program: program.clone(),
+            message: format!("{unit}: {message}"),
         }
         .into(),
         _ => report,
@@ -567,23 +573,34 @@ mod tests {
         let compilation = KargoError::Compilation {
             message: "in jvmMain, see the diagnostics above".to_string(),
         };
-        let spawn = KargoError::ProcessSpawn {
-            program: "kotlinc".to_string(),
-            message: "not found".to_string(),
-        };
 
         let left = blamed_on(compilation.into(), "jvmMain");
-        let toolchain = blamed_on(spawn.into(), "jvmMain");
 
         assert!(
             !format!("{left:?}").contains("jvmMain, see the diagnostics above: in jvmMain"),
             "the compiler's own failure already names the unit: {left:?}"
         );
+    }
+
+    #[test]
+    fn a_compiler_that_could_not_be_launched_is_blamed_on_its_unit_at_its_own_exit_code() {
+        let spawn = KargoError::ProcessSpawn {
+            program: "kotlinc".to_string(),
+            message: "no such file or directory".to_string(),
+        };
+
+        let blamed = blamed_on(spawn.into(), "jvmMain");
+
+        assert!(
+            format!("{blamed:?}").contains("jvmMain"),
+            "a spawn failure names the program and the OS error, neither of which is the unit: \
+             {blamed:?}"
+        );
         assert_eq!(
-            toolchain.downcast_ref::<KargoError>().map(KargoError::exit_code),
+            blamed.downcast_ref::<KargoError>().map(KargoError::exit_code),
             Some(kargo_util::errors::EXIT_TOOLCHAIN),
-            "retagging a variant with an exit code of its own would report a missing compiler \
-             as a plain failure"
+            "the variant is kept, or a missing compiler would report as a plain failure instead \
+             of the toolchain code the command reference documents"
         );
     }
 
