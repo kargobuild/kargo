@@ -719,6 +719,7 @@ name = \"demo\"
                 opts: &self.opts,
                 buildtools: None,
                 daemon: None,
+                concurrent: false,
             }
         }
     }

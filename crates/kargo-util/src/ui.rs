@@ -285,6 +285,18 @@ pub fn diagnostic(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// Print one unit's diagnostics as a single block.
+///
+/// Several compilations run at once, and each reports its own: written a line
+/// at a time, one unit's diagnostics arrive split by another's.
+pub fn diagnostics(lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    clear_if_pending();
+    let _ = writeln!(std::io::stderr(), "{}", lines.join("\n"));
+}
+
 /// Relay a child process's captured stdout verbatim, without a trailing
 /// newline of our own.
 ///

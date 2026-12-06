@@ -8,8 +8,10 @@ use kargo_compiler::diagnostics;
 use kargo_compiler::dispatch;
 use kargo_compiler::fingerprint;
 use kargo_compiler::incremental::{self, Decision};
+use kargo_compiler::job_queue;
 use kargo_compiler::plugins;
 use kargo_compiler::unit::CompilationUnit;
+use kargo_compiler::unit_graph;
 use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
@@ -64,16 +66,38 @@ impl CompilationOutput {
     }
 }
 
-/// Compile every main source set whose unit is not already current.
+/// Compile every main source set whose unit is not already current, running
+/// units that nothing orders against each other at the same time.
 pub(super) fn run_main_compilation(phase: Phase<'_>) -> miette::Result<CompilationOutput> {
-    let units = units::assemble_units(phase)?;
-    let mut outcomes = Vec::with_capacity(units.len());
+    let plan = plan(phase)?;
+    let compiling = Phase {
+        concurrent: plan.len() > 1,
+        ..phase
+    };
 
-    for unit in &units {
-        outcomes.push(compile_if_stale(phase, unit)?);
-    }
+    let outcomes = job_queue::run(&plan, phase.ctx.config.build.jobs as usize, |unit| {
+        compile_if_stale(compiling, unit)
+    })?;
 
-    Ok(CompilationOutput { units, outcomes })
+    Ok(CompilationOutput {
+        units: plan.into_units(),
+        outcomes,
+    })
+}
+
+// One unit per main source set, each ordered after the sets whose output it
+// compiles against. A cycle among them is reported from here, before the first
+// compiler is launched.
+fn plan(phase: Phase<'_>) -> miette::Result<unit_graph::Plan> {
+    let ctx = phase.ctx;
+    unit_graph::UnitGraph::of(units::assemble_units(phase)?, |set| {
+        ctx.discovered
+            .main_ancestors_of(set, ctx.target)
+            .iter()
+            .map(|ancestor| ancestor.name.clone())
+            .collect()
+    })
+    .plan()
 }
 
 pub(super) struct Done {
@@ -106,6 +130,10 @@ fn compile_if_stale(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<
         }
         Decision::NeedsRebuild(stale) => stale,
     };
+
+    // After the decision, so a build that found every unit current does not
+    // report compiling four of them.
+    progress::announce(phase, unit);
 
     let build_cache = crate::build_cache(&ctx.config);
     if build_cache.restore(&stale.fingerprint, &unit.output_dir)? {
@@ -162,7 +190,7 @@ fn invoke_compiler(phase: Phase<'_>, unit: &CompilationUnit, sources: &[PathBuf]
     if !output.success {
         print_diagnostics(&output.diagnostics);
         return Err(KargoError::Compilation {
-            message: "see the diagnostics above".into(),
+            message: format!("in {}, see the diagnostics above", unit.name),
         }
         .into());
     }
@@ -261,9 +289,7 @@ fn compile_generated_java(phase: Phase<'_>, unit: &CompilationUnit) -> miette::R
 }
 
 pub(super) fn print_diagnostics(diagnostics: &[kargo_compiler::unit::Diagnostic]) {
-    for d in diagnostics {
-        ui::diagnostic(&diagnostic_line(d));
-    }
+    ui::diagnostics(&diagnostics.iter().map(diagnostic_line).collect::<Vec<_>>());
 }
 
 // The `file:line: severity: message` shape editors parse. A diagnostic missing
@@ -496,6 +522,115 @@ mod tests {
             "`None` is what sends the caller to kotlinc; an error would fail a build that can \
              still be built"
         );
+    }
+
+    #[test]
+    fn a_unit_is_planned_after_the_sets_whose_output_it_compiles_against() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let mut ctx = fixture::context(tmp.path(), fixture::manifest(""));
+        fixture::main_chain(&mut ctx, &["commonMain", "jvmMain"]);
+        let cache = kargo_maven::cache::LocalCache::new(tmp.path());
+        let opts = crate::ops_build::BuildOptions::default();
+        let sources = vec![
+            fixture::source_set("commonMain", vec![tmp.path().join("Common.kt")]),
+            fixture::source_set("jvmMain", vec![tmp.path().join("Jvm.kt")]),
+        ];
+        let phase = Phase {
+            main_sources: &sources,
+            ..fixture::phase(&ctx, &cache, &opts)
+        };
+
+        let planned = plan(phase).expect("the chain is acyclic");
+
+        assert_eq!(
+            planned.units().iter().map(|u| u.name.as_str()).collect::<Vec<_>>(),
+            vec!["commonMain", "jvmMain"],
+            "packaging and the test classpath read the plan in order, so the root has to come \
+             out first"
+        );
+        assert_eq!(
+            planned.after(1),
+            [0],
+            "jvmMain compiles against commonMain's classes, so dispatching the two together \
+             would read a directory that is still being written: {:?}",
+            planned.after(1)
+        );
+    }
+
+    #[test]
+    fn two_source_sets_beside_each_other_are_planned_with_nothing_between_them() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let mut ctx = fixture::context(tmp.path(), fixture::manifest(""));
+        let src = tmp.path().join("src");
+        ctx.discovered.main_sources = vec![
+            kargo_core::source_set::SourceSet::new("commonMain", src.clone()),
+            kargo_core::source_set::SourceSet::new("asideMain", src.clone()).with_depends_on("commonMain"),
+            kargo_core::source_set::SourceSet::new("jvmMain", src).with_depends_on("commonMain"),
+        ];
+        let cache = kargo_maven::cache::LocalCache::new(tmp.path());
+        let opts = crate::ops_build::BuildOptions::default();
+        let sources = vec![
+            fixture::source_set("commonMain", vec![tmp.path().join("Common.kt")]),
+            fixture::source_set("asideMain", vec![tmp.path().join("Aside.kt")]),
+            fixture::source_set("jvmMain", vec![tmp.path().join("Jvm.kt")]),
+        ];
+        let phase = Phase {
+            main_sources: &sources,
+            ..fixture::phase(&ctx, &cache, &opts)
+        };
+
+        let planned = plan(phase).expect("two siblings under one root are acyclic");
+
+        assert_eq!(planned.after(1), [0]);
+        assert_eq!(
+            planned.after(2),
+            [0],
+            "neither sibling compiles against the other, and these two overlapping is the whole \
+             point of planning from a graph: {:?}",
+            planned.after(2)
+        );
+    }
+
+    #[test]
+    fn a_build_whose_units_are_all_current_reports_every_one_of_them_skipped() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let mut ctx = fixture::context(tmp.path(), fixture::manifest(""));
+        fixture::main_chain(&mut ctx, &["commonMain", "jvmMain"]);
+        let cache = kargo_maven::cache::LocalCache::new(tmp.path());
+        let opts = crate::ops_build::BuildOptions::default();
+        let common = tmp.path().join("Common.kt");
+        let jvm = tmp.path().join("Jvm.kt");
+        write(&common, "fun shared() {}");
+        write(&jvm, "fun platform() {}");
+        let sources = vec![
+            fixture::source_set("commonMain", vec![common]),
+            fixture::source_set("jvmMain", vec![jvm]),
+        ];
+        let phase = Phase {
+            main_sources: &sources,
+            ..fixture::phase(&ctx, &cache, &opts)
+        };
+
+        let fp_dir = fingerprint::storage_dir(&ctx.project_dir, "jvm", "dev");
+        let kotlin_version = ctx.preflight.toolchain.version.to_string();
+        for unit in &units::assemble_units(phase).expect("no two source sets collide") {
+            write(&unit.output_dir.join("Marker.class"), "");
+            if let Decision::NeedsRebuild(stale) = incremental::check(unit, &fp_dir, &kotlin_version) {
+                incremental::mark_complete(&fp_dir, &unit.name, &stale).expect("the directory is writable");
+            }
+        }
+
+        // No compiler exists under the temp dir, so a unit the queue dispatched
+        // and did not find current would fail here.
+        let output = run_main_compilation(phase).expect("every unit is up-to-date");
+
+        assert_eq!(
+            output.skipped(),
+            vec!["commonMain", "jvmMain"],
+            "the outcomes come back from the queue and are paired with the plan's units by \
+             position, so a reordered result reports the wrong source set"
+        );
+        assert!(!output.compiled(), "nothing was compiled, so the jar stays as it is");
     }
 
     fn write(path: &Path, content: &str) {

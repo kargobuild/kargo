@@ -89,7 +89,7 @@ impl BuildResult {
 
 /// What a build phase needs beyond the context it was loaded with.
 ///
-/// Grouped because all five travel together through every phase, and a phase
+/// Grouped because all of it travels together through every phase, and a phase
 /// handed a different set than its neighbours would be working on a different
 /// build.
 #[derive(Clone, Copy)]
@@ -106,6 +106,9 @@ pub(super) struct Phase<'a> {
     /// build-tools one asks the API for it, and the `kotlinc` path goes
     /// through the daemon client.
     pub(super) daemon: Option<&'a kargo_compiler::daemon::Daemon>,
+    /// Whether several units are compiling at once, which is what decides
+    /// whether a step may own the one line a spinner redraws.
+    pub(super) concurrent: bool,
 }
 
 impl Phase<'_> {
@@ -147,6 +150,7 @@ impl Prepared {
             opts,
             buildtools: None,
             daemon: None,
+            concurrent: false,
         }
     }
 }
@@ -389,6 +393,7 @@ mod tests {
                 opts,
                 buildtools: None,
                 daemon: None,
+                concurrent: false,
             }
         }
 

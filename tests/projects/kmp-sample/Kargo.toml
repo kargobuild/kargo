@@ -13,6 +13,14 @@ kotlin = ["legacy/src/kotlin"]
 depends-on = ["commonMain"]
 targets = ["jvm"]
 
+# A sibling of legacyMain rather than a link in the chain: nothing orders the
+# two against each other, so they are what the build has to compile at the same
+# time.
+[source-sets.extraMain]
+kotlin = ["extra/src/kotlin"]
+depends-on = ["commonMain"]
+targets = ["jvm"]
+
 [dependencies]
 
 [dev-dependencies]

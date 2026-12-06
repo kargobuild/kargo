@@ -48,13 +48,14 @@ missing.
 
 ## 5. Plan the unit graph
 
-> ⚪ A list, not yet a graph: one unit per source set, compiled from
-> `commonMain` down, and `kargo test` does the same for the test sets
-> afterwards. Nothing yet overlaps two of them.
-
 Discover [source sets](../reference/source-sets.md) from the project layout and
 build a graph of [compilation units](../reference/glossary.md#compilation-unit).
-Each unit is one compiler invocation; edges are "must compile before".
+Each unit is one compiler invocation; edges are "must compile before". A graph
+with a cycle in it fails here, naming the source sets in the cycle, so nothing
+is compiled before the plan is known to be runnable.
+
+`kargo test` plans its test source sets the same way, after the main ones are
+built.
 
 Each unit is then fingerprinted — source hashes, dependency set, compiler
 arguments, compiler version, target — and units whose fingerprint is unchanged
@@ -72,9 +73,11 @@ participates in incremental builds correctly.
 Surviving units are dispatched to the compiler backend for their target —
 `kotlinc`, `kotlinc-js`, or `kotlinc-native`.
 
-> ⚪ Compilation is single-threaded. The units compile one after another even
-> where nothing orders them, so `[build] jobs` bounds nothing today — see
-> [`jobs`](../reference/config.md#build).
+Units the graph does not order against each other are dispatched together, up
+to [`[build] jobs`](../reference/config.md#build) at a time. The first unit to
+fail is the one the build reports, and units that had not started do not start.
+A project with a single source set has one unit, so the limit has nothing to
+overlap there.
 
 A fingerprint miss checks the [build cache](../guide/build-cache.md) before
 actually compiling; a hit restores the output instead.

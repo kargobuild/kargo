@@ -102,6 +102,7 @@ fn kmp_sample_compiles_one_unit_per_source_set() {
     let classes = variant_dir(dir, "dev").join("classes");
     for (set, class) in [
         ("commonMain", "GreetingKt.class"),
+        ("extraMain", "ExtraKt.class"),
         ("legacyMain", "LegacyKt.class"),
         ("jvmMain", "MainKt.class"),
     ] {
@@ -114,7 +115,19 @@ fn kmp_sample_compiles_one_unit_per_source_set() {
         );
     }
 
-    // `salutation()` is `internal` in commonMain and called from both the sets
+    // A build of more than one unit names each as it starts it, which is the
+    // only sign on the stream that it planned from the graph rather than
+    // walking a list -- and `extraMain` is the unit nothing orders against
+    // `legacyMain`, so the two are what the queue has to overlap.
+    for set in ["commonMain", "extraMain", "legacyMain", "jvmMain"] {
+        assert!(
+            build.combined().contains(&format!("Compiling {set} (")),
+            "the build did not report starting {set}:\n{}",
+            build.combined()
+        );
+    }
+
+    // `salutation()` is `internal` in commonMain and called from every set
     // below it, and `relocated()` is `internal` in legacyMain and called from
     // jvmMain. Separate compiler invocations hide those without
     // `-Xfriend-paths`, and they would disagree about the mangled names if the
@@ -149,11 +162,12 @@ fn the_kmp_samples_jar_holds_every_unit_and_the_staged_resources() {
 
     kargo_ok(dir, &["build"]);
 
-    // One jar, out of three units that each wrote to their own directory.
+    // One jar, out of four units that each wrote to their own directory.
     let jar = variant_dir(dir, "dev").join("output").join("kmp-sample-0.1.0.jar");
     let entries = jar_entries(&jar);
     for expected in [
         "com/example/GreetingKt.class",
+        "com/example/ExtraKt.class",
         "com/example/LegacyKt.class",
         "com/example/MainKt.class",
         "application.properties",
@@ -188,7 +202,7 @@ fn editing_one_source_set_leaves_the_others_cache_entry_alone() {
 
     kargo_ok(dir, &["build"]);
     let again = kargo_ok(dir, &["build", "-v"]);
-    for set in ["commonMain", "legacyMain", "jvmMain"] {
+    for set in ["commonMain", "extraMain", "legacyMain", "jvmMain"] {
         assert!(
             again.combined().contains(&format!("{set}: up-to-date")),
             "a second build of an unchanged project recompiled {set}:\n{}",
@@ -208,7 +222,7 @@ fn editing_one_source_set_leaves_the_others_cache_entry_alone() {
     write(&main, &read(&main).replace("from JVM", "from the JVM"));
 
     let after_edit = kargo_ok(dir, &["build", "-v"]);
-    for untouched in ["commonMain", "legacyMain"] {
+    for untouched in ["commonMain", "extraMain", "legacyMain"] {
         assert!(
             after_edit.combined().contains(&format!("{untouched}: up-to-date")),
             "editing jvmMain invalidated {untouched}'s cache entry:\n{}",

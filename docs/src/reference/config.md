@@ -49,23 +49,29 @@ style = "official"
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `jobs` | integer | CPU count | ⚪ Parallel compilation jobs. Parsed and exported as `KARGO_JOBS`; nothing acts on it yet. |
+| `jobs` | integer | CPU count | How many compilations may run at once. Also exported as `KARGO_JOBS`. |
 | `default-target` | string | none | Target used when a project declares several and you pass no `--target`. |
 | `compiler-backend` | `"cli"` \| `"build-tools"` | `"build-tools"` | How the compiler is invoked. `build-tools` compiles incrementally; `cli` spawns `kotlinc`. |
 | `daemon` | bool | `true` | Reuse a long-lived compiler process between builds. |
 
-`jobs` has no effect today, and setting it will not change a build. Two
-separate reasons, both worth knowing:
+`jobs` bounds the compilations Kargo runs at the same time. A build compiles one
+unit per source set, and two units with no path between them in
+[the unit graph](../design/incremental.md#the-unit-graph) run together, up to
+this many. A unit never starts before the units whose output it compiles
+against have finished, so the limit is a ceiling rather than a target: raising
+it does not overlap work that is genuinely ordered.
 
-- There is one compilation unit per build — every main source set is flattened
-  into it — so there is no second compile for a job limit to schedule. See
-  [the unit graph](../design/incremental.md#the-unit-graph).
-- Within that one unit, the only parallelism the Kotlin compiler offers is
-  `-Xbackend-threads`, and Kargo does not pass it. Its code-generation workers
-  append to unsynchronised lists in every version Kargo supports, so a build
-  that uses it can fail with an internal compiler exception instead of
-  compiling — rarely, and never twice in the same place. You can still pass it
-  yourself through [`[profile] compiler-args`](manifest.md), with that risk.
+A single-target project has one source set per build, so there is nothing to
+overlap and the number changes nothing. The wins are in multiplatform projects
+and in `kargo test`, which compiles its test source sets the same way.
+
+What it does not do is split one compile across cores. The only parallelism the
+Kotlin compiler offers inside a single invocation is `-Xbackend-threads`, and
+Kargo does not pass it: its code-generation workers append to unsynchronised
+lists in every version Kargo supports, so a build that uses it can fail with an
+internal compiler exception instead of compiling — rarely, and never twice in
+the same place. You can still pass it yourself through
+[`[profile] compiler-args`](manifest.md), with that risk.
 
 `jobs` does not bound downloads either. Those are capped separately at 8
 concurrent requests, which is about being a good citizen towards a repository
