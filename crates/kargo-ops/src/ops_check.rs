@@ -1,17 +1,10 @@
 //! Operation: type-check without producing output artifacts.
 //!
-//! Runs the compiler in check-only mode to validate sources and report
-//! diagnostics without writing .class files to the build directory.
-//!
-//! The sources it checks are the build's: [`ops_build::prepare`] generates
-//! `BuildConfig.kt` and runs the annotation processors first, and
-//! [`ops_build::assemble_flat_unit`] describes what the compiler is handed. A
-//! check that assembled its own reported unresolved references to code the
-//! build compiles.
-//!
-//! It is also gated: [`Gate`] keeps a fingerprint of the unit it last checked
-//! successfully, under its own key so the build's marker and this one cannot
-//! satisfy each other.
+//! The sources are the build's own, assembled by
+//! [`ops_build::assemble_flat_unit`] after [`ops_build::prepare`]: a check that
+//! assembled its own reported unresolved references to code the build compiles.
+//! [`Gate`] fingerprints it under a key of its own, so a check and a build
+//! cannot satisfy each other's marker.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -29,10 +22,9 @@ use crate::ops_build::{self, BuildOptions};
 use crate::ops_setup;
 use crate::BuildContext;
 
-// The name the check unit is fingerprinted under. Must not be `main`: the
-// markers for every unit share one directory and are keyed by this name, so a
-// check that recorded `main` would make the next `build` skip compiling and
-// leave `classes/` empty.
+// Must not be `main`: one marker directory is keyed by this name, so a check
+// recording `main` would make the next build skip compiling and leave
+// `classes/` empty.
 const CHECK_UNIT: &str = "check";
 
 /// Whether the compiler ran, or the fingerprint already had the answer.
@@ -153,17 +145,14 @@ pub async fn check(project_dir: &Path, verbose: bool) -> miette::Result<()> {
     }
 
     let phase = prepared.phase(&ctx, &opts);
-    // The `output_dir` the unit carries is never written: `check_only`
-    // compiles into a temporary directory it discards, which is what makes
-    // this a check rather than a build.
+    // `check_only` discards its output, so the unit's `output_dir` is unwritten.
     let unit = ops_build::assemble_flat_unit(phase, CHECK_UNIT);
 
     run_gated(phase, &unit, start)
 }
 
-// A struct rather than three arguments threaded through: the directory and the
-// Kotlin version have to be the same ones on the way in and on the way out, or a
-// check would consult one marker and record another.
+// The directory and the version have to be the same going in and coming out, or
+// a check consults one marker and records another.
 struct Gate {
     dir: PathBuf,
     kotlin_version: String,
@@ -195,10 +184,8 @@ impl Gate {
     }
 }
 
-// `check` is the command meant to be run on every save, so a repeat run over an
-// unchanged tree is the common case and the one worth not paying for. The marker
-// is written only once the compiler has returned success: a check that recorded
-// a failing run would report `up-to-date` over code that does not compile.
+// Written only on success: a marker from a failing run would report
+// `up-to-date` over code that does not compile.
 fn run_gated(phase: ops_build::Phase<'_>, unit: &CompilationUnit, start: Instant) -> miette::Result<()> {
     let ctx = phase.ctx;
     let summary = |verdict| Checked {
@@ -212,10 +199,7 @@ fn run_gated(phase: ops_build::Phase<'_>, unit: &CompilationUnit, start: Instant
     let gate = Gate::new(ctx);
     let pending = match gate.decide(unit) {
         Decision::UpToDate => {
-            // Reprinted verbatim, not annotated: an editor matches on
-            // `file:line: severity:` and a cached warning is about the same
-            // line as a fresh one. The `up-to-date` summary below is what says
-            // no compiler ran.
+            // Verbatim, because an editor matches on `file:line: severity:`.
             for diagnostic in gate.recall(unit) {
                 ui::diagnostic(&format_diagnostic(&diagnostic));
             }
@@ -233,10 +217,8 @@ fn run_gated(phase: ops_build::Phase<'_>, unit: &CompilationUnit, start: Instant
     report(&output, &summary(Verdict::Passed))
 }
 
-// The type-check is the whole of this command's runtime and prints nothing until
-// it ends, so without the spinner a slow check is indistinguishable from a hang.
-// Shared with the build's phases rather than spun here, so that what `--quiet`
-// and a redirected stream do to a spinner is decided once.
+// Nothing reaches the stream until the compiler ends, so a slow check would be
+// indistinguishable from a hang.
 fn type_check(
     phase: ops_build::Phase<'_>,
     unit: &CompilationUnit,

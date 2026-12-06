@@ -1,20 +1,9 @@
-# Files already over the comment budget when the gate landed. Each may stay
-# over but must not grow past the ratio recorded here, and its line must be
-# deleted once the file fits -- a stale entry fails the gate.
+# Files over the comment budget. Each may stay over but must not grow past the
+# ratio recorded here, and its line must be deleted once the file fits -- a
+# stale entry fails the gate.
 #
 #   <comment lines per 100 code lines> <path>
-57 crates/kargo-cli/src/cli/action.rs
-57 crates/kargo-compiler/src/incremental.rs
-50 crates/kargo-compiler/src/plugins/mod.rs
-48 crates/kargo-compiler/src/source_set_hierarchy.rs
-52 crates/kargo-compiler/src/unit.rs
-52 crates/kargo-core/src/dependency.rs
-51 crates/kargo-core/src/flavor.rs
-52 crates/kargo-core/src/lockfile.rs
-53 crates/kargo-core/src/manifest/mod.rs
-47 crates/kargo-maven/src/pom/mod.rs
-47 crates/kargo-resolver/src/resolver/request.rs
-45 crates/kargo-util/src/errors/exit.rs
-41 crates/kargo-util/src/errors/mod.rs
-45 crates/kargo-util/src/fs.rs
-43 crates/kargo-util/src/process.rs
+#
+# Empty, and meant to stay that way: the budget counts `//` and `//!` only, so
+# a file over it is carrying narration rather than documentation clippy asked
+# for.
