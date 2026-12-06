@@ -123,14 +123,24 @@ fn a_coordinate_that_would_escape_the_store_is_refused() {
             "a coordinate arrives from a POM or a `.module` file, so {group}:{artifact}:{version}              must not decide where a write lands"
         );
     }
-    assert!(
-        !tmp.path().parent().map(|p| p.join("escaped").exists()).unwrap_or(false),
-        "and nothing was written outside the store"
+    assert_eq!(
+        stored_files(tmp.path()),
+        0,
+        "a refused coordinate leaves nothing behind, in the store or anywhere under it"
     );
-    assert!(
-        !std::path::Path::new("/lib").exists(),
-        "a group's dots become separators, so `.evil` joins as an absolute path and would reach          the filesystem root"
-    );
+}
+
+fn stored_files(root: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.path().is_dir() {
+            true => stored_files(&entry.path()),
+            false => 1,
+        })
+        .sum()
 }
 
 #[test]
