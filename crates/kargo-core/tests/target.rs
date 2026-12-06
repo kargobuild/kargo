@@ -234,3 +234,47 @@ fn native_and_apple_classification_is_consistent() {
         }
     }
 }
+
+#[test]
+fn native_name_is_the_kotlin_native_spelling() {
+    assert_eq!(KotlinTarget::IosArm64.native_name(), Some("ios_arm64"));
+    assert_eq!(
+        KotlinTarget::IosSimulatorArm64.native_name(),
+        Some("ios_simulator_arm64")
+    );
+    assert_eq!(KotlinTarget::MingwX64.native_name(), Some("mingw_x64"));
+}
+
+#[test]
+fn the_android_ndk_targets_drop_the_native_infix() {
+    assert_eq!(
+        KotlinTarget::AndroidNativeArm64.native_name(),
+        Some("android_arm64"),
+        "Kotlin/Native and Gradle Module Metadata both spell it without `native`, so deriving          it from the kebab name would match nothing"
+    );
+    assert_eq!(KotlinTarget::AndroidNativeX64.native_name(), Some("android_x64"));
+}
+
+#[test]
+fn a_target_that_is_not_native_has_no_native_name() {
+    for target in [
+        KotlinTarget::Jvm,
+        KotlinTarget::Android,
+        KotlinTarget::Js,
+        KotlinTarget::WasmJs,
+        KotlinTarget::WasmWasi,
+    ] {
+        assert_eq!(target.native_name(), None, "{target} does not compile to native code");
+    }
+}
+
+#[test]
+fn every_native_target_has_a_native_name() {
+    for &(target, kebab, _) in NAMES {
+        assert_eq!(
+            target.is_native(),
+            target.native_name().is_some(),
+            "{kebab} disagrees with itself about being native"
+        );
+    }
+}

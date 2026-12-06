@@ -21,6 +21,7 @@ fn locked(group: &str, name: &str, packaging: Option<&str>) -> LockedPackage {
         targets: Vec::new(),
         packaging: packaging.map(str::to_string),
         dependencies: Vec::new(),
+        variants: Default::default(),
     }
 }
 

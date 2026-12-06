@@ -22,6 +22,12 @@ pub struct ResolvedNode {
     pub scope: String,
     /// What the coordinate publishes.
     pub packaging: String,
+    /// The targets that need it, when variant selection narrowed it to some
+    /// of them. Empty means all of them.
+    pub targets: Vec<String>,
+    /// The Gradle Module Metadata variant each of those targets chose, by
+    /// target name. Empty unless that metadata is what named this coordinate.
+    pub variants: std::collections::BTreeMap<String, String>,
 }
 
 impl ResolvedNode {
@@ -103,6 +109,26 @@ impl Graph {
     /// Replace a placed node's scope, for a path that reaches it more broadly.
     pub fn set_scope(&mut self, idx: NodeIndex, scope: String) {
         self.graph[idx].scope = scope;
+    }
+
+    /// Add the targets another path to a placed node needs it for.
+    ///
+    /// Nearest-wins keeps one node per coordinate, so a dependency two
+    /// platforms share is reached twice and the second path would otherwise be
+    /// dropped along with the targets it brought. An empty list means every
+    /// target, and absorbs whatever was recorded before it.
+    pub fn merge_targets(&mut self, idx: NodeIndex, extra: Vec<String>) {
+        let targets = &mut self.graph[idx].targets;
+        if targets.is_empty() {
+            return;
+        }
+        if extra.is_empty() {
+            targets.clear();
+            return;
+        }
+        targets.extend(extra);
+        targets.sort();
+        targets.dedup();
     }
 
     /// All resolved nodes (excluding root).

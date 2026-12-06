@@ -5,8 +5,9 @@
 //! single `<dependency>` element: its scope, its exclusions, and whether it
 //! survives the ones it inherited.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
+use kargo_core::target::KotlinTarget;
 use kargo_maven::pom::{Dependency, Pom};
 
 /// One coordinate waiting to be resolved, with the context it inherited.
@@ -18,6 +19,16 @@ pub(super) struct QueueEntry {
     pub depth: usize,
     pub parent_key: Option<String>,
     pub exclusions: HashSet<String>,
+    /// The targets this coordinate is being resolved for. Narrows when a
+    /// multiplatform dependency sends them to different platform artifacts.
+    pub targets: Vec<KotlinTarget>,
+    /// The variant each target chose, by target name. Empty unless Gradle
+    /// Module Metadata is what named this coordinate -- see
+    /// [`redirected_to`](QueueEntry::redirected_to).
+    pub variants: BTreeMap<String, String>,
+    /// How many redirects led here, which is what bounds a module pointing at
+    /// a module pointing back.
+    pub hops: usize,
 }
 
 /// Why the version about to be visited is not the one the POM asked for.
@@ -90,6 +101,11 @@ impl QueueEntry {
 
     pub fn coord_key(&self) -> String {
         format!("{}:{}:{}", self.group, self.artifact, self.version)
+    }
+
+    /// The same request, serving only the targets that stayed here.
+    pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
+        Self { targets, ..self }
     }
 }
 

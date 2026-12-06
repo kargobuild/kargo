@@ -1,6 +1,7 @@
 //! `Kargo.lock`: the resolved package list, its ordering, and the staleness check against a
 //! manifest.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -58,6 +59,15 @@ pub struct LockedPackage {
     /// What it publishes. Omitted for a jar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packaging: Option<String>,
+    /// The Gradle Module Metadata variant each target chose, by target name.
+    ///
+    /// Recorded only where that metadata is what named this coordinate: a
+    /// multiplatform dependency publishes a variant per platform pointing at a
+    /// per-platform artifact, and which one a target took is not re-derivable
+    /// from any POM. A coordinate the POMs name anyway has nothing to record,
+    /// which is why the table is absent from most entries.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variants: BTreeMap<String, String>,
     /// What this package pulled in, recorded so the graph can be rebuilt
     /// from the lockfile without reaching a repository.
     #[serde(default)]
@@ -168,6 +178,7 @@ impl Lockfile {
                 scope: p.scope,
                 targets: p.targets,
                 packaging: p.packaging,
+                variants: p.variants,
                 dependencies: p
                     .dependencies
                     .into_iter()
@@ -240,6 +251,9 @@ pub struct ResolvedPackageInfo {
     pub targets: Vec<String>,
     /// What it publishes.
     pub packaging: Option<String>,
+    /// The variant each target chose, where variant selection named the
+    /// coordinate.
+    pub variants: BTreeMap<String, String>,
     /// Dependencies as `(group, artifact, version)` tuples.
     pub dependencies: Vec<(String, String, String)>,
 }

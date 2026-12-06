@@ -36,6 +36,7 @@ fn locked(group: &str, name: &str, scope: &str) -> kargo_core::lockfile::LockedP
         targets: Vec::new(),
         packaging: None,
         dependencies: Vec::new(),
+        variants: Default::default(),
     }
 }
 

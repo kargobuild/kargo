@@ -1,6 +1,6 @@
 //! `KargoError` display text, and the exit code each variant maps to.
 
-use kargo_util::errors::{KargoError, EXIT_NETWORK, EXIT_USAGE};
+use kargo_util::errors::{KargoError, EXIT_NETWORK, EXIT_RESOLUTION, EXIT_USAGE};
 
 #[test]
 fn io_error_display() {
@@ -116,5 +116,24 @@ fn managed_install_exits_with_the_usage_code() {
         EXIT_USAGE,
         "exit codes are a documented interface; nothing is wrong with the machine, \
          the command itself is the wrong one to run here"
+    );
+}
+
+#[test]
+fn no_variant_names_the_coordinate_the_target_and_the_variants() {
+    let err = KargoError::NoVariant {
+        coordinate: "com.example:lib:1.0.0".to_string(),
+        target: "ios-arm64".to_string(),
+        available: "jvmApiElements, jvmRuntimeElements".to_string(),
+    };
+
+    assert_eq!(
+        err.to_string(),
+        "com.example:lib:1.0.0 publishes no variant for target ios-arm64"
+    );
+    assert_eq!(
+        err.exit_code(),
+        EXIT_RESOLUTION,
+        "a dependency that cannot be consumed is a resolution failure, whatever named it"
     );
 }

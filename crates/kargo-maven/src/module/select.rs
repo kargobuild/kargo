@@ -1,0 +1,157 @@
+//! Matching a module's variants against the target being built.
+//!
+//! Gradle resolves variants by negotiating over an open set of attributes. The
+//! three that decide which platform artifact a Kotlin build takes are
+//! [`CATEGORY`], [`USAGE`] and [`PLATFORM_TYPE`], plus one discriminator per
+//! platform family: `jvm` splits into the standard JVM and Android, `native`
+//! into one target per architecture, and `wasm` into its two hosts.
+
+use kargo_core::target::KotlinTarget;
+
+use super::{Module, Variant};
+
+/// `org.gradle.category`: whether the variant publishes a library at all.
+pub(super) const CATEGORY: &str = "org.gradle.category";
+/// The only [`CATEGORY`] resolution consumes. Documentation and platforms are
+/// published as variants too.
+pub(super) const LIBRARY: &str = "library";
+/// `org.gradle.usage`: which classpath the variant belongs on.
+pub(super) const USAGE: &str = "org.gradle.usage";
+/// `org.jetbrains.kotlin.platform.type`: which Kotlin platform it targets.
+pub(super) const PLATFORM_TYPE: &str = "org.jetbrains.kotlin.platform.type";
+
+const JVM_ENVIRONMENT: &str = "org.gradle.jvm.environment";
+const NATIVE_TARGET: &str = "org.jetbrains.kotlin.native.target";
+const WASM_TARGET: &str = "org.jetbrains.kotlin.wasm.target";
+
+// Compiling reads a dependency's API; Kotlin spells that `kotlin-api`, Java `java-api`.
+const API_USAGES: [&str; 2] = ["java-api", "kotlin-api"];
+
+const JVM: &str = "jvm";
+const JS: &str = "js";
+const WASM: &str = "wasm";
+const NATIVE: &str = "native";
+
+/// What a target needs from a module.
+pub struct Criteria {
+    target: KotlinTarget,
+    platform: &'static str,
+    jvm_environment: Option<&'static str>,
+    native_target: Option<&'static str>,
+    wasm_target: Option<&'static str>,
+}
+
+impl Criteria {
+    /// The attributes `target` can consume.
+    pub fn for_target(target: KotlinTarget) -> Self {
+        Self {
+            target,
+            platform: platform_of(target),
+            jvm_environment: jvm_environment_of(target),
+            native_target: target.native_name(),
+            wasm_target: wasm_target_of(target),
+        }
+    }
+
+    /// The variant this target compiles against.
+    ///
+    /// `coordinate` is the `group:artifact:version` the module was asked for,
+    /// which the diagnostic names. Not read off the module: a per-platform
+    /// publication's `component` is the root coordinate it belongs to rather
+    /// than its own.
+    ///
+    /// `Ok(None)` means the module is not a variant-aware artifact: it
+    /// publishes no library variant under its own coordinate, which is what a
+    /// BOM and a documentation-only module look like. Those resolve from their
+    /// POM like anything else.
+    ///
+    /// # Errors
+    ///
+    /// `KargoError::NoVariant`, naming every variant the module publishes,
+    /// when it offers libraries but none this target can consume.
+    pub fn choose<'m>(&self, module: &'m Module, coordinate: &str) -> miette::Result<Option<&'m Variant>> {
+        if module.library_variants().next().is_none() {
+            return Ok(None);
+        }
+
+        let mut matching = module.library_variants().filter(|variant| self.accepts(variant));
+
+        let Some(chosen) = matching.next() else {
+            return Err(kargo_util::errors::KargoError::NoVariant {
+                coordinate: coordinate.to_string(),
+                target: self.target.to_string(),
+                available: module.variant_names(),
+            }
+            .into());
+        };
+
+        if let Some(also) = matching.next() {
+            tracing::debug!(
+                "{coordinate} offers both {} and {} to {}; taking {}",
+                chosen.name,
+                also.name,
+                self.target,
+                chosen.name
+            );
+        }
+        Ok(Some(chosen))
+    }
+
+    fn accepts(&self, variant: &Variant) -> bool {
+        self.platform_matches(variant) && usage_matches(variant) && self.discriminators_match(variant)
+    }
+
+    // Every plain Java library on Central omits the Kotlin platform attribute.
+    fn platform_matches(&self, variant: &Variant) -> bool {
+        match variant.attribute(PLATFORM_TYPE) {
+            Some(declared) => declared == self.platform,
+            None => self.platform == JVM,
+        }
+    }
+
+    // A declared discriminator has to agree; an absent one is not a disagreement.
+    fn discriminators_match(&self, variant: &Variant) -> bool {
+        agrees(variant, JVM_ENVIRONMENT, self.jvm_environment)
+            && agrees(variant, NATIVE_TARGET, self.native_target)
+            && agrees(variant, WASM_TARGET, self.wasm_target)
+    }
+}
+
+fn agrees(variant: &Variant, attribute: &str, expected: Option<&str>) -> bool {
+    match (variant.attribute(attribute), expected) {
+        (Some(declared), Some(wanted)) => declared == wanted,
+        _ => true,
+    }
+}
+
+fn usage_matches(variant: &Variant) -> bool {
+    variant
+        .attribute(USAGE)
+        .is_some_and(|usage| API_USAGES.contains(&usage.as_str()))
+}
+
+fn platform_of(target: KotlinTarget) -> &'static str {
+    match target {
+        KotlinTarget::Jvm | KotlinTarget::Android => JVM,
+        KotlinTarget::Js => JS,
+        KotlinTarget::WasmJs | KotlinTarget::WasmWasi => WASM,
+        _ => NATIVE,
+    }
+}
+
+// Kotlin/Android is the JVM platform type, told apart by the environment only.
+fn jvm_environment_of(target: KotlinTarget) -> Option<&'static str> {
+    match target {
+        KotlinTarget::Jvm => Some("standard-jvm"),
+        KotlinTarget::Android => Some("android"),
+        _ => None,
+    }
+}
+
+fn wasm_target_of(target: KotlinTarget) -> Option<&'static str> {
+    match target {
+        KotlinTarget::WasmJs => Some("js"),
+        KotlinTarget::WasmWasi => Some("wasi"),
+        _ => None,
+    }
+}

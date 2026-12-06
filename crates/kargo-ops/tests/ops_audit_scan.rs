@@ -20,6 +20,8 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         source: "central".into(),
         checksum: None,
         dependencies: vec![],
+        targets: vec![],
+        variants: Default::default(),
     }
 }
 

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use kargo_core::dependency::{Dependency, MavenCoordinate};
 use kargo_core::lockfile::Lockfile;
 use kargo_core::manifest::Manifest;
+use kargo_core::target::KotlinTarget;
 use kargo_maven::cache::LocalCache;
 use kargo_maven::repository::Repository;
 use reqwest::Client;
@@ -57,6 +58,12 @@ pub struct ResolvedArtifact {
     pub checksum: Option<String>,
     /// Its own dependencies, as the lockfile records them.
     pub dependencies: Vec<ArtifactRef>,
+    /// The targets that need it, when variant selection narrowed it to some
+    /// of them. Empty means all of them.
+    pub targets: Vec<String>,
+    /// The Gradle Module Metadata variant each of those targets chose, by
+    /// target name. Empty unless that metadata is what named this coordinate.
+    pub variants: BTreeMap<String, String>,
 }
 
 /// A reference to a dependency within a resolved artifact.
@@ -110,8 +117,11 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
         version: manifest.package.version.clone(),
         scope: "compile".to_string(),
         packaging: kargo_maven::repository::JAR_PACKAGING.to_string(),
+        targets: Vec::new(),
+        variants: BTreeMap::new(),
     };
 
+    let targets = declared_targets(manifest);
     let mut walk = walk::Walk::new(
         root,
         reusable_locked_versions(&direct, request.lockfile),
@@ -120,10 +130,16 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
             repos: request.repos,
             cache: request.cache,
         },
-        &manifest.package.kotlin,
+        &walk::Settings {
+            kotlin: &manifest.package.kotlin,
+            targets: &targets,
+        },
     );
     walk.seed(&direct);
     let resolved = walk.run().await;
+    if let Some(failure) = resolved.failure {
+        return Err(failure);
+    }
 
     Ok(ResolutionResult {
         artifacts: build_artifact_list(&resolved.graph),
@@ -131,6 +147,24 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
         conflicts: resolved.conflicts,
         version_requests: resolved.version_requests,
     })
+}
+
+/// The targets variant selection matches against: `[targets.*]`, or the lone
+/// JVM target a manifest that declares none builds for.
+///
+/// A name that is not a target is skipped rather than refused here; the
+/// manifest's own validation is what reports it, and resolution is not the
+/// place to fail a second time on the same key.
+fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
+    let declared: Vec<KotlinTarget> = manifest
+        .targets
+        .keys()
+        .filter_map(|name| KotlinTarget::parse(name))
+        .collect();
+    match declared.is_empty() {
+        true => vec![KotlinTarget::Jvm],
+        false => declared,
+    }
 }
 
 // `ksp` and `kapt` are build-time only and are kept off the runtime classpath
@@ -321,6 +355,8 @@ fn build_artifact_list(graph: &Graph) -> Vec<ResolvedArtifact> {
             source: String::new(),
             checksum: None,
             dependencies: deps,
+            targets: node.targets.clone(),
+            variants: node.variants.clone(),
         });
     }
 
@@ -384,6 +420,7 @@ kotlin = "2.3.0"
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                variants: Default::default(),
             }],
         };
         let idx = build_lock_index(Some(&lockfile));
@@ -423,6 +460,7 @@ kotlin = "2.3.0"
                     version: v.to_string(),
                 })
                 .collect(),
+            variants: Default::default(),
         }
     }
 

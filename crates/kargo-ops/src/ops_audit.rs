@@ -415,6 +415,8 @@ mod tests {
             source: "central".into(),
             checksum: None,
             dependencies: vec![],
+            targets: vec![],
+            variants: Default::default(),
         }
     }
 

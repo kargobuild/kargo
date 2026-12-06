@@ -55,8 +55,9 @@ pub fn resolution_to_lockfile_packages(
                 scope: Some(a.scope.clone()),
                 source: sources.get(&coord_key).cloned(),
                 checksum: checksums.get(&coord_key).cloned(),
-                targets: vec![],
+                targets: a.targets.clone(),
                 packaging: Some(a.packaging.clone()).filter(|p| p != kargo_core::dependency::JAR_PACKAGING),
+                variants: a.variants.clone(),
                 dependencies: a
                     .dependencies
                     .iter()
@@ -110,6 +111,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            variants: Default::default(),
         }
     }
 
@@ -128,6 +130,8 @@ mod tests {
                     source: String::new(),
                     checksum: None,
                     dependencies: vec![],
+                    targets: vec![],
+                    variants: Default::default(),
                 })
                 .collect(),
             version_requests: HashMap::new(),

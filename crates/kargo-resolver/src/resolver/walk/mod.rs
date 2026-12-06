@@ -5,11 +5,13 @@
 //! must be settled before any of the next is considered. Each level's POMs are
 //! fetched together, which is the only reason the walk is async.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use kargo_core::dependency::MavenCoordinate;
+use kargo_core::target::KotlinTarget;
 use kargo_maven::cache::LocalCache;
+use kargo_maven::module::{self, Module};
 use kargo_maven::pom::effective::Source;
 use kargo_maven::pom::Pom;
 use kargo_maven::repository::{self, Repository};
@@ -24,6 +26,7 @@ use super::propagate_scope;
 use super::request::{excluded, inherited_exclusions, scope_for, warn_dropped, Contribution, QueueEntry, Request};
 
 mod mediate;
+mod variant;
 
 const MAX_CONCURRENT_FETCHES: usize = 8;
 
@@ -32,6 +35,16 @@ pub(super) struct Repos<'a> {
     pub(super) client: &'a Client,
     pub(super) repos: &'a [Repository],
     pub(super) cache: &'a LocalCache,
+}
+
+/// What the manifest settles before the walk starts: the Kotlin release every
+/// `org.jetbrains.kotlin` artifact aligns to, and the targets variant
+/// selection matches against.
+pub(super) struct Settings<'a> {
+    /// `package.kotlin`.
+    pub(super) kotlin: &'a str,
+    /// `[targets.*]`, or the lone JVM target a bare manifest builds for.
+    pub(super) targets: &'a [KotlinTarget],
 }
 
 /// The walk's state: the graph being built and everything decided so far.
@@ -45,6 +58,16 @@ pub(super) struct Walk<'a> {
     /// Every version asked for, which the caller reports as a conflict set.
     version_requests: HashMap<String, HashSet<String>>,
     poms: HashMap<String, Pom>,
+    /// The Gradle Module Metadata fetched beside those POMs, for the
+    /// coordinates that publish any.
+    modules: HashMap<String, Module>,
+    /// The targets the project builds for, which is what every variant
+    /// selection is matched against.
+    targets: Vec<KotlinTarget>,
+    /// The first variant selection that found nothing a target could consume.
+    /// Resolution cannot answer past it, so the walk stops and `resolve`
+    /// returns it.
+    failure: Option<miette::Report>,
     /// Coordinates declared by the manifest, whose version the lockfile
     /// must not override.
     direct_keys: HashSet<String>,
@@ -63,10 +86,16 @@ pub(super) struct Resolved {
     pub(super) graph: Graph,
     pub(super) conflicts: Report,
     pub(super) version_requests: HashMap<String, HashSet<String>>,
+    pub(super) failure: Option<miette::Report>,
 }
 
 impl<'a> Walk<'a> {
-    pub(super) fn new(root: ResolvedNode, locked: HashMap<String, String>, repos: Repos<'a>, kotlin: &str) -> Self {
+    pub(super) fn new(
+        root: ResolvedNode,
+        locked: HashMap<String, String>,
+        repos: Repos<'a>,
+        settings: &Settings<'_>,
+    ) -> Self {
         let mut graph = Graph::new();
         let root = graph.add_node(root);
         graph.set_root(root);
@@ -79,9 +108,12 @@ impl<'a> Walk<'a> {
             resolved: HashMap::new(),
             version_requests: HashMap::new(),
             poms: HashMap::new(),
+            modules: HashMap::new(),
+            targets: settings.targets.to_vec(),
+            failure: None,
             direct_keys: HashSet::new(),
             locked,
-            kotlin: kotlin.to_string(),
+            kotlin: settings.kotlin.to_string(),
             repos,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_FETCHES)),
         }
@@ -96,17 +128,28 @@ impl<'a> Walk<'a> {
                 group: coord.group_id.clone(),
                 artifact: coord.artifact_id.clone(),
                 version: coord.version.clone(),
+                targets: self.targets_for(scope),
                 scope: scope.clone(),
                 depth: 1,
                 parent_key: None,
                 exclusions: HashSet::new(),
+                variants: BTreeMap::new(),
+                hops: 0,
             });
+        }
+    }
+
+    // A processor runs on the JVM whatever the project compiles for.
+    fn targets_for(&self, scope: &str) -> Vec<KotlinTarget> {
+        match scope {
+            "ksp" | "kapt" => vec![KotlinTarget::Jvm],
+            _ => self.targets.clone(),
         }
     }
 
     /// Resolve until the queue empties.
     pub(super) async fn run(mut self) -> Resolved {
-        while !self.queue.is_empty() {
+        while !self.queue.is_empty() && self.failure.is_none() {
             let level = self.drain_level();
             self.prefetch(&level).await;
             for entry in level {
@@ -118,6 +161,7 @@ impl<'a> Walk<'a> {
             graph: self.graph,
             conflicts: self.conflicts,
             version_requests: self.version_requests,
+            failure: self.failure,
         }
     }
 
@@ -157,18 +201,33 @@ impl<'a> Walk<'a> {
                 let _permit = sem.acquire().await;
                 let source = Source::new(&client, &repos, &cache);
                 let pom = source.resolve(&group, &artifact, &version).await;
-                (format!("{group}:{artifact}:{version}"), pom)
+                let module = match &pom {
+                    Ok(Some(pom)) if pom.gradle_metadata => {
+                        module::resolve(&client, &repos, &cache, &group, &artifact, &version).await
+                    }
+                    _ => None,
+                };
+                (format!("{group}:{artifact}:{version}"), pom, module)
             });
         }
 
         while let Some(finished) = tasks.join_next().await {
-            if let Ok((coord_key, Ok(Some(pom)))) = finished {
+            let Ok((coord_key, pom, module)) = finished else {
+                continue;
+            };
+            if let Some(module) = module {
+                self.modules.insert(coord_key.clone(), module);
+            }
+            if let Ok(Some(pom)) = pom {
                 self.poms.insert(coord_key, pom);
             }
         }
     }
 
     fn visit(&mut self, entry: QueueEntry) {
+        let Some(entry) = self.placed(entry) else {
+            return;
+        };
         let key = entry.key();
         self.version_requests
             .entry(key.clone())
@@ -176,6 +235,7 @@ impl<'a> Walk<'a> {
             .insert(entry.version.clone());
 
         if self.already_nearer(&entry, &key) {
+            self.also_reached_for(&entry, &key);
             self.widen(&entry, &key);
             return;
         }
@@ -187,6 +247,8 @@ impl<'a> Walk<'a> {
             version: entry.version.clone(),
             scope: entry.scope.clone(),
             packaging: self.packaging_of(&entry),
+            targets: self.narrowed_targets(&entry),
+            variants: entry.variants.clone(),
         });
         self.link(&entry, node);
 
@@ -282,6 +344,9 @@ impl<'a> Walk<'a> {
                 depth: entry.depth + 1,
                 parent_key: Some(key.to_string()),
                 exclusions: inherited_exclusions(entry, dep),
+                targets: entry.targets.clone(),
+                variants: BTreeMap::new(),
+                hops: 0,
             });
         }
 

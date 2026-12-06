@@ -1,5 +1,7 @@
 //! Lockfile generation, ordering, staleness and the TOML round trip.
 
+use std::collections::BTreeMap;
+
 use kargo_core::lockfile::{LockedDependencyRef, LockedPackage, Lockfile, ResolvedPackageInfo};
 
 #[test]
@@ -19,6 +21,7 @@ fn round_trip_serialize_deserialize() {
                 group: "org.jetbrains".to_string(),
                 version: "24.0.0".to_string(),
             }],
+            variants: Default::default(),
         }],
     };
 
@@ -58,6 +61,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            variants: Default::default(),
         },
         ResolvedPackageInfo {
             group: "org.a".to_string(),
@@ -69,6 +73,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![("org.z".into(), "z-lib".into(), "1.0".into())],
+            variants: Default::default(),
         },
     ];
 
@@ -94,6 +99,7 @@ fn generate_round_trips_through_toml() {
         targets: vec!["jvm".to_string()],
         packaging: None,
         dependencies: vec![],
+        variants: Default::default(),
     }]);
 
     let toml_str = lf.to_string_pretty().unwrap();
@@ -115,6 +121,7 @@ fn is_up_to_date_check() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            variants: Default::default(),
         }],
     };
 
@@ -135,6 +142,7 @@ fn locked_version_lookup() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            variants: Default::default(),
         }],
     };
 
@@ -159,6 +167,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            variants: Default::default(),
         }],
     };
 
@@ -253,6 +262,7 @@ fn serializing_round_trips_through_a_string() {
             targets: vec!["jvm".into()],
             packaging: None,
             dependencies: vec![],
+            variants: Default::default(),
         }],
     };
 
@@ -288,6 +298,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                variants: Default::default(),
             },
             LockedPackage {
                 name: "b".into(),
@@ -299,6 +310,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                variants: Default::default(),
             },
         ],
     };
@@ -319,6 +331,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
         targets: vec![],
         packaging: None,
         dependencies: vec![],
+        variants: Default::default(),
     }
 }
 
@@ -411,4 +424,62 @@ fn a_lockfile_without_the_field_still_parses() {
     let parsed: Lockfile = toml::from_str(text).expect("an older lockfile is still a lockfile");
 
     assert_eq!(parsed.package[0].packaging(), "jar");
+}
+
+fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
+    Lockfile::generate(vec![ResolvedPackageInfo {
+        group: "org.jetbrains.kotlinx".to_string(),
+        artifact: "kotlinx-coroutines-core-jvm".to_string(),
+        version: "1.11.0".to_string(),
+        scope: Some("compile".to_string()),
+        source: None,
+        checksum: None,
+        targets: targets.iter().map(|t| (*t).to_string()).collect(),
+        packaging: None,
+        variants: variants
+            .iter()
+            .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
+            .collect(),
+        dependencies: vec![],
+    }])
+}
+
+#[test]
+fn a_selected_variant_survives_the_toml_round_trip() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+
+    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let read: Lockfile = toml::from_str(&text).expect("and reads back");
+
+    assert_eq!(
+        read.package[0].variants.get("jvm").map(String::as_str),
+        Some("jvmApiElements-published"),
+        "the variant is the only record of why this coordinate and not the one the POM named"
+    );
+    assert_eq!(read.package[0].targets, vec!["jvm"]);
+}
+
+#[test]
+fn a_package_with_no_variant_selection_writes_no_table() {
+    let lockfile = multiplatform(&[], &[]);
+
+    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+
+    assert!(
+        !text.contains("variants"),
+        "almost nothing has a variant to record, and writing an empty table for each would          churn every lockfile in the ecosystem: {text}"
+    );
+}
+
+#[test]
+fn a_lockfile_written_before_variants_existed_still_reads() {
+    let text = "[[package]]
+name = \"guava\"
+group = \"com.google.guava\"
+version = \"33.0.0-jre\"
+";
+
+    let read: Lockfile = toml::from_str(text).expect("the field is optional");
+
+    assert_eq!(read.package[0].variants, BTreeMap::new());
 }

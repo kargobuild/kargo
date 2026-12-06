@@ -1,6 +1,6 @@
 # Maven Compatibility
 
-> **Status:** 🟢 Reading from Maven repositories is fully implemented. 🟡 Gradle Module Metadata is parsed but not yet used for variant selection. ⚪ Publishing is planned.
+> **Status:** 🟢 Reading from Maven repositories is fully implemented. 🟡 Gradle Module Metadata picks the platform artifact; a variant's own dependency list is not read yet. ⚪ Publishing is planned.
 
 Kargo is a Maven client. It does not define a new package format, run a registry,
 or ask libraries to republish. Anything you can consume from Gradle or Maven, you
@@ -39,13 +39,41 @@ runtime, JVM API, iOS arm64, and so on — with the attributes needed to pick on
 This is how a single coordinate like `io.ktor:ktor-client-core:2.3.0` serves every
 Kotlin platform.
 
-Kargo parses these files where they exist.
+Kargo matches those attributes against each target you build for, so one line in
+your manifest resolves to the right artifact per platform:
 
-> **Status:** 🟡 Parsed, but variant selection does not yet use the attributes.
-> Multiplatform artifacts resolve, with less precision than they eventually will.
+```toml
+[targets.jvm]
+[targets.ios-arm64]
+
+[dependencies]
+# One coordinate. The JVM target compiles against ktor-client-core-jvm, the iOS
+# target against ktor-client-core-iosarm64.
+ktor-client-core = "io.ktor:ktor-client-core:3.1.1"
+```
+
+Three attributes decide it: the Kotlin platform (`jvm`, `js`, `native`, `wasm`,
+plus the architecture for native and the host for wasm), the usage — the API of
+a dependency is what you compile against — and the category, so sources and
+BOMs are never mistaken for the library. On the JVM, the environment attribute
+is what separates a library's standard-JVM build from its Android build.
+
+`Kargo.lock` records the variant each target took; see the
+[lockfile format](../reference/lockfile.md#packagevariants).
+
+A dependency that publishes no variant your target can use fails the
+resolution, naming the variants it does publish. That is the case a POM alone
+cannot see: a JVM-only library in an iOS build used to resolve and then fail to
+link.
 
 Artifacts without a `.module` file resolve from the POM alone, which is all a
-JVM-only library needs.
+JVM-only library needs. Kargo asks for one only when the POM says it is there —
+the marker Gradle writes into every POM it publishes module metadata beside —
+so a POM-only graph costs one request per coordinate as before.
+
+> **Status:** 🟡 Variant selection picks the artifact; a variant's own
+> dependency list is not read yet, so transitive dependencies still come from
+> the POM beside the artifact it selected.
 
 ## Checksums
 

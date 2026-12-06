@@ -114,6 +114,15 @@ impl LocalCache {
         coordinate_dir(&self.store, group, artifact, version)
     }
 
+    /// The first search root holding `filename` for this coordinate.
+    ///
+    /// For a file the cache has no accessor of its own for; the typed ones
+    /// ([`get_jar`](Self::get_jar), [`get_pom`](Self::get_pom)) say what they
+    /// return.
+    pub fn file(&self, group: &str, artifact: &str, version: &str, filename: &str) -> Option<PathBuf> {
+        self.find(group, artifact, version, filename)
+    }
+
     fn find(&self, group: &str, artifact: &str, version: &str, filename: &str) -> Option<PathBuf> {
         std::iter::once(&self.store)
             .chain(&self.overlays)

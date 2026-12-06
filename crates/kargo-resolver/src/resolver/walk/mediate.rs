@@ -61,6 +61,9 @@ impl Walk<'_> {
             depth: entry.depth,
             parent_key: entry.parent_key.clone(),
             exclusions: entry.exclusions.clone(),
+            targets: entry.targets.clone(),
+            variants: entry.variants.clone(),
+            hops: entry.hops,
         };
         let contribution = self
             .poms

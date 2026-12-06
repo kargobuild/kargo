@@ -19,6 +19,8 @@ fn node(group: &str, artifact: &str, version: &str) -> ResolvedNode {
         version: version.into(),
         scope: "compile".into(),
         packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
+        targets: vec![],
+        variants: Default::default(),
     }
 }
 
@@ -60,6 +62,8 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         source: "central".into(),
         checksum: None,
         dependencies: vec![],
+        targets: vec![],
+        variants: Default::default(),
     }
 }
 
