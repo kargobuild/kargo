@@ -277,6 +277,13 @@ pub fn read(stdout: &str, stderr: &str) -> Outcome {
 /// own files stay: the marker says what the directory is for, and the
 /// initiator is what a daemon started here will watch.
 pub fn forget_stale(run_dir: &Path) {
+    // Whatever [`ensure_running`] remembered about a start that failed here no
+    // longer explains an empty directory, so the next unit is free to try
+    // again. Cleared here rather than wherever a run file is found, which would
+    // take the lock on every warm compile to answer a question this is the only
+    // thing that changes.
+    FAILED.lock().unwrap_or_else(PoisonError::into_inner).remove(run_dir);
+
     let Ok(entries) = std::fs::read_dir(run_dir) else {
         return;
     };
@@ -578,6 +585,17 @@ mod tests {
             !initiator.exists(),
             "the second unit started another daemon, and on a start that times out rather than \
              failing outright it would have waited the whole timeout again to do it"
+        );
+
+        // A start that timed out can still leave a daemon that advertises
+        // itself late, and dropping its run file is what makes the remembered
+        // failure a lie: without this the rest of the build takes the launcher.
+        forget_stale(&daemon.run_dir);
+
+        assert!(!attempt(), "there is still no java");
+        assert!(
+            initiator.is_file(),
+            "forgetting the run file is the one thing that makes a start worth trying again"
         );
     }
 
