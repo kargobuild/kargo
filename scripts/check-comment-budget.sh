@@ -2,9 +2,10 @@
 # Fails when a Rust file carries more narration than its code can justify.
 #
 # Counts `//` and `//!` -- the prose a reader did not ask for -- per hundred
-# code lines, and fails past LIMIT. `///` is not counted: `missing_docs` requires
-# one on every public item, so a data module would fail for documentation the
-# compiler demands. `# Errors`, `# Panics` and `# Safety` headers are not
+# code lines, and fails past LIMIT. Exactly `///` is not counted -- `////` is an
+# ordinary comment, not a doc one -- because `missing_docs` requires a doc on
+# every public item, so a data module would fail for documentation the compiler
+# demands. `# Errors`, `# Panics` and `# Safety` headers are not
 # counted either, for the same reason, and files under FLOOR code lines are
 # skipped, because a module-doc stub is all comment by design.
 #
@@ -33,7 +34,7 @@ measure() {
     awk -v floor="$FLOOR" '
         /^[[:space:]]*\/\/[\/!]?[[:space:]]*#[[:space:]]*(Errors|Panics|Safety)/ { next }
         /^[[:space:]]*\/\/[\/!]?[[:space:]]*$/ { next }
-        /^[[:space:]]*\/\/\// { next }
+        /^[[:space:]]*\/\/\/([^\/]|$)/ { next }
         /^[[:space:]]*\/\// { comments++; next }
         /[^[:space:]]/ { code++ }
         END {
