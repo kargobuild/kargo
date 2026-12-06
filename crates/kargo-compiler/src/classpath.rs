@@ -54,7 +54,7 @@ pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) 
 
     for pkg in &lockfile.package {
         let scope = pkg.scope.as_deref().unwrap_or("compile");
-        if scope == kargo_core::lockfile::TOOL_SCOPE || !needed_by(pkg, target) {
+        if scope == kargo_core::lockfile::TOOL_SCOPE || !needed_by(pkg, scope, target) {
             continue;
         }
 
@@ -93,9 +93,15 @@ pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) 
     }
 }
 
-// An empty list is every target, which is what almost every package records.
-fn needed_by(pkg: &LockedPackage, target: KotlinTarget) -> bool {
-    pkg.targets.is_empty() || pkg.targets.iter().any(|name| name == target.kebab_name())
+// A processor and its transitives run on the JVM whatever the project compiles
+// for, and resolution records them for it, so matching them against an Android
+// or native build's own target would drop the processor from its own classpath.
+fn needed_by(pkg: &LockedPackage, scope: &str, target: KotlinTarget) -> bool {
+    let runs_on = match scope {
+        "ksp" | "kapt" => KotlinTarget::Jvm,
+        _ => target,
+    };
+    pkg.serves(runs_on.kebab_name())
 }
 
 fn compiled_classes(cache: &LocalCache, pkg: &LockedPackage, aars: &mut Vec<aar::Unpacked>) -> Option<PathBuf> {

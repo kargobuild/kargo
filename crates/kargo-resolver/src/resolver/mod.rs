@@ -153,10 +153,13 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
 /// The targets variant selection matches against: `[targets.*]`, or the lone
 /// JVM target a manifest that declares none builds for.
 ///
+/// Public because a freshness check has to ask the same question: a lockfile
+/// resolved for a different set of targets is stale.
+///
 /// A name that is not a target is skipped rather than refused here; the
 /// manifest's own validation is what reports it, and resolution is not the
 /// place to fail a second time on the same key.
-fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
+pub fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
     let declared: Vec<KotlinTarget> = manifest
         .targets
         .keys()

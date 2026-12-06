@@ -112,6 +112,9 @@ fn a_coordinate_that_would_escape_the_store_is_refused() {
         ("com.example", "lib", "../../../escaped"),
         ("../../..", "lib", "1.0.0"),
         ("com.example", "a/b", "1.0.0"),
+        (".evil", "lib", "1.0.0"),
+        ("...", "lib", "1.0.0"),
+        ("com..example", "lib", "1.0.0"),
     ] {
         let stored = cache.put(group, artifact, version, "x.jar", b"payload");
 
@@ -123,6 +126,10 @@ fn a_coordinate_that_would_escape_the_store_is_refused() {
     assert!(
         !tmp.path().parent().map(|p| p.join("escaped").exists()).unwrap_or(false),
         "and nothing was written outside the store"
+    );
+    assert!(
+        !std::path::Path::new("/lib").exists(),
+        "a group's dots become separators, so `.evil` joins as an absolute path and would reach          the filesystem root"
     );
 }
 

@@ -103,6 +103,11 @@ impl QueueEntry {
         format!("{}:{}:{}", self.group, self.artifact, self.version)
     }
 
+    /// The same request, at the version resolution settled on.
+    pub fn at_version(self, version: String) -> Self {
+        Self { version, ..self }
+    }
+
     /// The same request, serving only the targets that stayed here.
     ///
     /// The variants go with them: a selection recorded for a target that

@@ -140,7 +140,11 @@ async fn an_unusable_file_is_not_cached() {
     let _ = fixture.resolve().await;
 
     assert!(
-        module::cached(&fixture.cache, "com.example", "lib", "1.0.0").is_none(),
-        "caching a file known not to parse writes garbage into a store every checkout shares"
+        fixture
+            .cache
+            .file("com.example", "lib", "1.0.0", "lib-1.0.0.module")
+            .is_none(),
+        "caching a file known not to parse writes garbage into a store every checkout shares,          and a parse miss on the way back would hide it"
     );
+    assert!(module::cached(&fixture.cache, "com.example", "lib", "1.0.0").is_none());
 }

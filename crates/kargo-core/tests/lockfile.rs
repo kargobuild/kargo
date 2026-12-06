@@ -518,3 +518,47 @@ fn a_declaration_at_another_version_than_the_selection_is_not_up_to_date() {
         "the selection records which version was declared when it was made, so a bump still          invalidates the lock"
     );
 }
+
+#[test]
+fn a_target_with_no_recorded_selection_makes_the_lockfile_stale() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &[]);
+
+    assert!(
+        lockfile.covers_targets(&["jvm".to_string()]),
+        "the selection records what the JVM took, so the JVM is covered"
+    );
+    assert!(
+        !lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
+        "a target added since the lockfile was written never had its per-platform artifact          resolved, so matching versions are not enough to call the lock current"
+    );
+}
+
+#[test]
+fn a_selection_narrowed_to_one_target_covers_the_others_by_not_serving_them() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+
+    assert!(
+        lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
+        "this entry is the JVM's artifact; iOS is served by a different one, and demanding a          variant for it here would re-resolve every build"
+    );
+}
+
+#[test]
+fn a_lockfile_with_no_selections_covers_every_target() {
+    let lockfile = Lockfile {
+        package: vec![LockedPackage {
+            name: "guava".into(),
+            group: "com.google.guava".into(),
+            version: "33.0.0-jre".into(),
+            checksum: None,
+            source: None,
+            scope: None,
+            targets: vec![],
+            packaging: None,
+            selection: None,
+            dependencies: vec![],
+        }],
+    };
+
+    assert!(lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]));
+}

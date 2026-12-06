@@ -109,6 +109,12 @@ impl LockedPackage {
     pub fn packaging(&self) -> &str {
         self.packaging.as_deref().unwrap_or(crate::dependency::JAR_PACKAGING)
     }
+
+    /// Whether this package is one `target` needs. An empty list is every
+    /// target, which is what almost every package records.
+    pub fn serves(&self, target: &str) -> bool {
+        self.targets.is_empty() || self.targets.iter().any(|name| name == target)
+    }
 }
 
 impl Lockfile {
@@ -227,6 +233,23 @@ impl Lockfile {
         self.package.iter().any(|p| {
             (&p.group, &p.name, &p.version) == (group, artifact, version)
                 || p.selection.as_ref().is_some_and(|s| s.from == coordinate)
+        })
+    }
+
+    /// Whether every selection in the file covers each of `targets`.
+    ///
+    /// Adding a target changes what resolution produces, because a
+    /// multiplatform dependency selects one artifact per platform. A file
+    /// resolved before the target was declared records no variant for it, and
+    /// the coordinates it would have selected are simply absent -- so the lock
+    /// is stale however well its declared versions still match.
+    pub fn covers_targets(&self, targets: &[String]) -> bool {
+        self.dependencies().all(|pkg| match pkg.selection.as_ref() {
+            None => true,
+            Some(selection) => targets
+                .iter()
+                .filter(|target| pkg.serves(target))
+                .all(|target| selection.variants.contains_key(target)),
         })
     }
 

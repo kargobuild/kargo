@@ -38,6 +38,13 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     Ok(())
 }
 
+fn target_names(manifest: &Manifest) -> Vec<String> {
+    kargo_resolver::resolver::declared_targets(manifest)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
 fn declares_no_dependencies(manifest: &Manifest) -> bool {
     manifest.dependencies.is_empty()
         && manifest.dev_dependencies.is_empty()
@@ -52,6 +59,13 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
 
     let declared = crate::ops_fetch::collect_declared_deps(manifest);
     if !lockfile.is_up_to_date(&declared) {
+        return true;
+    }
+
+    // Matching versions are not enough once targets are in play: a target
+    // added since the lockfile was written has no variant recorded for it, and
+    // the per-platform artifacts it needs were never resolved.
+    if !lockfile.covers_targets(&target_names(manifest)) {
         return true;
     }
 

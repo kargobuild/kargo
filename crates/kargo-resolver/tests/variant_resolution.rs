@@ -181,7 +181,7 @@ async fn serve_multiplatform(server: &MockServer) {
 // `leaf` is reached by both platforms, and what it pulls in redirects per
 // platform too, so the second path to it has to resolve its subtree as well.
 async fn serve_shared_transitive(server: &MockServer) {
-    serve(server, "leaf", "pom", pom("leaf", "1.0.0", true, &["deep"])).await;
+    serve(server, "leaf", "pom", pom("leaf", "1.0.0", true, &["deep", "shared"])).await;
     serve(
         server,
         "leaf",
@@ -212,6 +212,30 @@ async fn serve_shared_transitive(server: &MockServer) {
     .await;
     serve(server, "deep-jvm", "pom", pom("deep-jvm", "1.0.0", false, &[])).await;
     serve(server, "deep-ios", "pom", pom("deep-ios", "1.0.0", false, &[])).await;
+
+    // In place for the JVM and redirecting for iOS, so the second platform to
+    // reach it has to run selection on the version already settled rather than
+    // inherit the first platform's artifact.
+    serve(server, "shared", "pom", pom("shared", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "shared",
+        "module",
+        module(
+            "shared",
+            &[
+                own_variant("jvmApiElements-published", "jvm", None),
+                redirecting_variant(
+                    "iosArm64ApiElements-published",
+                    "native",
+                    Some("ios_arm64"),
+                    "shared-ios",
+                ),
+            ],
+        ),
+    )
+    .await;
+    serve(server, "shared-ios", "pom", pom("shared-ios", "1.0.0", false, &[])).await;
 }
 
 async fn serve_jvm_only(server: &MockServer) {
@@ -305,7 +329,7 @@ async fn one_coordinate_resolves_to_the_platform_artifact_for_the_target() {
 
     assert_eq!(
         names(&result),
-        vec!["deep-jvm", "leaf", "lib-jvm"],
+        vec!["deep-jvm", "leaf", "lib-jvm", "shared"],
         "the root module is a pointer, so what lands on the classpath is the JVM artifact it \
          points at and that artifact's own dependencies"
     );
@@ -354,7 +378,15 @@ async fn each_target_gets_its_own_platform_artifact() {
 
     assert_eq!(
         names(&result),
-        vec!["deep-ios", "deep-jvm", "leaf", "lib-ios", "lib-jvm"],
+        vec![
+            "deep-ios",
+            "deep-jvm",
+            "leaf",
+            "lib-ios",
+            "lib-jvm",
+            "shared",
+            "shared-ios"
+        ],
         "one declaration, one artifact per platform: resolving from the POM alone would have \
          put the JVM jar in the iOS build"
     );
@@ -511,5 +543,31 @@ jvmonly = \"com.example:jvmonly:1.0.0\"
         artifact(&result, "jvmonly").targets,
         vec!["jvm"],
         "`[target.jvm.dependencies]` is one target's, so resolving it for the others asks a          library that never published for them for a variant it does not have"
+    );
+}
+
+#[tokio::test]
+async fn the_second_platform_to_reach_a_coordinate_still_gets_its_own_artifact() {
+    let server = repository().await;
+    let two_targets = format!(
+        "
+[targets.jvm]
+
+[targets.ios-arm64]
+{DECLARES_LIB}"
+    );
+
+    let result = resolve(&server, &two_targets).await.expect("every file is served");
+
+    assert_eq!(
+        artifact(&result, "shared-ios").targets,
+        vec!["ios-arm64"],
+        "`shared` was settled for the JVM first, and nearest-wins must decide its version          without also skipping the variant selection that sends iOS somewhere else"
+    );
+    assert_eq!(
+        artifact(&result, "shared").targets,
+        vec!["jvm"],
+        "so the in-place artifact stays the JVM's alone: {:?}",
+        artifact(&result, "shared").targets
     );
 }

@@ -235,16 +235,7 @@ impl<'a> Walk<'a> {
             .or_default()
             .insert(entry.version.clone());
 
-        // Mediation first: a version nearest-wins is about to discard must not
-        // be asked whether its variants suit the target, or a release that
-        // never published for this platform fails a build that resolves a
-        // different one.
-        let settled = entry.key();
-        if self.already_nearer(&entry, &settled) {
-            self.widen(&entry, &settled);
-            return;
-        }
-
+        let entry = self.at_settled_version(entry);
         let Some(entry) = self.placed(entry) else {
             return;
         };
@@ -280,6 +271,31 @@ impl<'a> Walk<'a> {
                 self.queue.push_back(child);
             }
         }
+    }
+
+    // Nearest-wins decides the version before any metadata is read, so a
+    // release about to be discarded is never asked whether its variants suit
+    // the target. The version that wins is asked, on a repeat visit as much as
+    // a first one: a target only the second path carries still has to reach its
+    // own platform artifact.
+    fn at_settled_version(&mut self, entry: QueueEntry) -> QueueEntry {
+        let Some((chosen, depth)) = self.resolved.get(&entry.key()) else {
+            return entry;
+        };
+        if *depth > entry.depth || *chosen == entry.version {
+            return entry;
+        }
+
+        let conflict = Conflict {
+            group: entry.group.clone(),
+            artifact: entry.artifact.clone(),
+            requested: entry.version.clone(),
+            resolved: chosen.clone(),
+            reason: format!("nearest wins (depth {depth} vs {})", entry.depth),
+        };
+        let settled = chosen.clone();
+        self.conflicts.add(conflict);
+        entry.at_version(settled)
     }
 
     fn packaging_of(&self, entry: &QueueEntry) -> String {

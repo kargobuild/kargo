@@ -34,17 +34,28 @@ fn build_lock_index(lockfile: Option<&Lockfile>) -> HashMap<String, String> {
 }
 
 // Where variant selection placed a declaration: `group:artifact` of what the
-// manifest named, to the coordinate it answered with and the full coordinate
-// the declaration had when it did.
-fn placements(lockfile: &Lockfile) -> HashMap<String, (String, String)> {
-    lockfile
-        .dependencies()
-        .filter_map(|pkg| {
-            let from = pkg.selection.as_ref()?.from.clone();
-            let declared = from.rsplit_once(':')?.0.to_string();
-            Some((declared, (from, format!("{}:{}", pkg.group, pkg.name))))
-        })
-        .collect()
+// manifest named, to the full coordinate it had when the selection was made
+// and every coordinate it answered with.
+//
+// Every one of them: a multiplatform declaration places one artifact per
+// platform, so keeping only the last would leave the other platforms' subtrees
+// pinned to the version that moved.
+fn placements(lockfile: &Lockfile) -> HashMap<String, (String, Vec<String>)> {
+    let mut found: HashMap<String, (String, Vec<String>)> = HashMap::new();
+    for pkg in lockfile.dependencies() {
+        let Some(from) = pkg.selection.as_ref().map(|s| s.from.clone()) else {
+            continue;
+        };
+        let Some((declared, _)) = from.rsplit_once(':') else {
+            continue;
+        };
+        found
+            .entry(declared.to_string())
+            .or_insert_with(|| (from, Vec::new()))
+            .1
+            .push(format!("{}:{}", pkg.group, pkg.name));
+    }
+    found
 }
 
 // A changed direct dependency invalidates its entire transitive subtree, so the
@@ -81,11 +92,11 @@ fn compute_stale_keys(direct_deps: &[Declared], lockfile: Option<&Lockfile>) -> 
         }
 
         changed_direct_deps.push(key);
-        // The subtree hangs off the coordinate the lockfile recorded, not the
-        // one the manifest named, so a bumped multiplatform dependency has to
-        // invalidate from there or its transitives keep the old version's pins.
+        // The subtree hangs off the coordinates the lockfile recorded rather
+        // than the one the manifest named, so each of them has to be
+        // invalidated or its transitives keep the old version's pins.
         if let Some((_, placed)) = placement {
-            changed_direct_deps.push(placed.clone());
+            changed_direct_deps.extend(placed.iter().cloned());
         }
     }
 

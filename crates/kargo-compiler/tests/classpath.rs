@@ -169,3 +169,31 @@ fn a_package_recorded_for_other_targets_is_not_on_this_one_s_classpath() {
         cp.compile_jars
     );
 }
+
+#[test]
+fn a_processor_recorded_for_the_jvm_is_on_an_android_build_s_processor_classpath() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+
+    for name in ["ksp-processor", "processor-dep"] {
+        cached_jar(root, "com.example", name, "1.0.0");
+    }
+
+    let on_the_jvm = |name: &str| {
+        let mut pkg = locked("com.example", name, "ksp");
+        pkg.targets = vec!["jvm".to_string()];
+        pkg
+    };
+    let lockfile = kargo_core::lockfile::Lockfile {
+        package: vec![on_the_jvm("ksp-processor"), on_the_jvm("processor-dep")],
+    };
+
+    let cp = kargo_compiler::classpath::assemble(root, KotlinTarget::Android, &lockfile);
+
+    assert_eq!(
+        cp.ksp_jars.len(),
+        2,
+        "a processor and its transitives run on the JVM whatever the project compiles for, so          matching them against the build's own target empties its processor classpath: {:?}",
+        cp.ksp_jars
+    );
+}
