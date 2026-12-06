@@ -1,10 +1,8 @@
 //! Apply a manifest's `[source-sets.*]` declarations to the sets discovered
 //! from the project layout.
 //!
-//! Three things can be declared: directories somewhere other than
-//! `src/<name>`, parents other than the inferred ones, and a grouping of
-//! targets the standard hierarchy does not provide. The first two replace what
-//! was discovered; the third adds a set and hangs the sets it covers off it.
+//! Directories and parents replace what was discovered; a grouping of targets
+//! adds a set and hangs the sets it covers off it.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -49,10 +47,8 @@ fn group_of<'a>(discovered: &'a mut DiscoveredSources, name: &str) -> &'a mut Ve
     }
 }
 
-// A set the conventions never produced: a grouping of targets, or one whose
-// own target the manifest does not build. It starts from the conventional
-// directories so a declaration naming only `depends-on` still has somewhere to
-// read from, and from `common` so it is reachable at all.
+// Starts from the conventional directories, so a declaration naming only
+// `depends-on` has somewhere to read from, and from `common` so it is reachable.
 fn insert(discovered: &mut DiscoveredSources, name: &str, over: &Override, project_root: &Path) {
     let mut set = SourceSet::new(name, project_root.join("src"));
     set.apply(over, project_root);
@@ -71,9 +67,7 @@ fn root(name: &str) -> &'static str {
     }
 }
 
-// A grouping's tests live in `<name>Test`, which the standard hierarchy has no
-// place for either. Only the conventional directory is read: a declaration is
-// how a test set says anything else.
+// Only the conventional directory: a declaration is how a test set says more.
 fn mirror(discovered: &mut DiscoveredSources, name: &str, project_root: &Path) {
     let Some(test) = test_name(name) else { return };
     let src = project_root.join("src");
@@ -91,8 +85,7 @@ fn test_name(name: &str) -> Option<String> {
     name.strip_suffix("Main").map(|stem| format!("{stem}Test"))
 }
 
-// `targets` on a `*Main` declaration carries to the matching `*Test` set, the
-// same way the inferred hierarchy mirrors itself.
+// `targets` on a `*Main` declaration carries to the matching `*Test` set.
 fn groupings(
     discovered: &DiscoveredSources,
     declared: &BTreeMap<String, Override>,
@@ -114,13 +107,9 @@ fn groupings(
     groupings
 }
 
-// What `target` compiled before the grouping existed now sits under it, which
-// is how `jvmMain` comes to see a set shared by JVM and Android. Only the
-// target's own set moves: an intermediate like `iosMain` is shared with the
-// targets under it, so hanging it off the grouping would compile the grouping
-// into targets the declaration never named. A set the manifest wired itself
-// keeps the parents it names, and one the grouping already sees would close a
-// loop.
+// Only the target's own set moves. An intermediate like `iosMain` is shared with
+// the targets under it, so hanging it off the grouping would compile the
+// grouping into targets the declaration never named.
 fn cover(discovered: &mut DiscoveredSources, name: &str, target: KotlinTarget, declared: &BTreeMap<String, Override>) {
     discovered
         .grouped
@@ -142,8 +131,7 @@ fn cover(discovered: &mut DiscoveredSources, name: &str, target: KotlinTarget, d
     }
 }
 
-// Whether `from` already sees `to` through its parents, however far up. The
-// declared edges alone cannot answer this: the edge that closes the loop is
+// The declared edges alone cannot answer this: the edge that closes a loop is
 // often one discovery inferred.
 fn reaches(sources: &[SourceSet], from: &str, to: &str) -> bool {
     let mut queue = vec![from.to_string()];
