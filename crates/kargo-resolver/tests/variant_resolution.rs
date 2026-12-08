@@ -286,6 +286,10 @@ async fn repository() -> MockServer {
 }
 
 async fn resolve(server: &MockServer, manifest_body: &str) -> miette::Result<ResolutionResult> {
+    resolve_from(&[server], manifest_body).await
+}
+
+async fn resolve_from(servers: &[&MockServer], manifest_body: &str) -> miette::Result<ResolutionResult> {
     let manifest = Manifest::parse_toml(&format!(
         "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkotlin = \"2.3.0\"\n{manifest_body}"
     ))
@@ -293,7 +297,10 @@ async fn resolve(server: &MockServer, manifest_body: &str) -> miette::Result<Res
     let tmp = tempfile::tempdir().expect("a temp dir for the cache");
     let cache = LocalCache::new(tmp.path());
     let client = build_client().expect("the client builder is given no invalid option");
-    let repos = [Repository::from_entry("mock", &RepositoryEntry::Url(server.uri()))];
+    let repos: Vec<Repository> = servers
+        .iter()
+        .map(|server| Repository::from_entry("mock", &RepositoryEntry::Url(server.uri())))
+        .collect();
 
     resolver::resolve(&Request {
         manifest: &manifest,
@@ -635,11 +642,42 @@ async fn without_metadata() -> MockServer {
     let server = MockServer::start().await;
     serve(&server, "lib", "pom", pom("lib", "1.0.0", true, &["lib-jvm"])).await;
     serve(&server, "lib-jvm", "pom", pom("lib-jvm", "1.0.0", true, &[])).await;
+    serve(&server, "lib-ios", "pom", pom("lib-ios", "1.0.0", true, &[])).await;
+    serve(&server, "a", "pom", pom("a", "1.0.0", true, &[])).await;
+    serve(&server, "a2", "pom", pom("a2", "1.0.0", true, &[])).await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
     server
+}
+
+fn two_targets() -> String {
+    format!(
+        "
+[targets.jvm]
+
+[targets.ios-arm64]
+{DECLARES_LIB}"
+    )
+}
+
+fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
+    kargo_core::lockfile::LockedPackage {
+        name: name.to_string(),
+        group: "com.example".to_string(),
+        version: "1.0.0".to_string(),
+        checksum: None,
+        source: None,
+        scope: Some("compile".to_string()),
+        targets: vec![],
+        packaging: None,
+        selection: Some(kargo_core::lockfile::Selection {
+            from: from.to_string(),
+            variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
+        }),
+        dependencies: vec![],
+    }
 }
 
 #[tokio::test]
@@ -718,5 +756,123 @@ async fn rebuilding_the_lockfile_keeps_a_selection_it_cannot_re_derive() {
             .map(|s| s.from.as_str()),
         Some("com.example:lib:1.0.0"),
         "`kargo lock` re-settles every version, which is its job, but rewriting which platform          artifact a declaration resolved to is not -- least of all because a `.module` could          not be read"
+    );
+}
+
+#[tokio::test]
+async fn unreachable_metadata_replays_every_platform_the_lockfile_recorded() {
+    let served = repository().await;
+    let split = two_targets();
+    let lock = as_lockfile(&resolve(&served, &split).await.expect("every file is served"));
+
+    let outage = without_metadata().await;
+    let again = resolve_with(&outage, &split, Some(&lock))
+        .await
+        .expect("the POMs are still served");
+
+    assert_eq!(
+        artifact(&again, "lib-jvm").targets,
+        vec!["jvm"],
+        "one declaration placed one artifact per platform, so replaying only the first of them \
+         would drop the other platform's: {:?}",
+        names(&again)
+    );
+    assert_eq!(
+        artifact(&again, "lib-ios").targets,
+        vec!["ios-arm64"],
+        "and the iOS klib is the half an outage must not quietly swap for the JVM jar"
+    );
+    assert!(
+        !names(&again).contains(&"lib"),
+        "with every target answered there is nothing left for the POM to resolve: {:?}",
+        names(&again)
+    );
+}
+
+#[tokio::test]
+async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
+    let served = repository().await;
+    let lock = as_lockfile(&resolve(&served, DECLARES_LIB).await.expect("every file is served"));
+
+    let outage = without_metadata().await;
+    let again = resolve_with(&outage, &two_targets(), Some(&lock))
+        .await
+        .expect("the POMs are still served");
+
+    assert_eq!(
+        artifact(&again, "lib").targets,
+        vec!["ios-arm64"],
+        "a target added since the lockfile was written has nothing to replay, and the POM \
+         answers for that target rather than for the whole declaration"
+    );
+    assert_eq!(
+        artifact(&again, "lib-jvm").selection.as_ref().map(|s| s.from.as_str()),
+        Some("com.example:lib:1.0.0"),
+        "while the target that was recorded keeps the placement the file holds"
+    );
+}
+
+#[tokio::test]
+async fn recorded_redirects_that_point_in_a_circle_fail_rather_than_spinning() {
+    let outage = without_metadata().await;
+    let circular = kargo_core::lockfile::Lockfile {
+        package: vec![
+            recorded("a", "com.example:a2:1.0.0"),
+            recorded("a2", "com.example:a:1.0.0"),
+        ],
+    };
+    let declares_a = "
+[dependencies]
+a = \"com.example:a:1.0.0\"
+";
+
+    let outcome = resolve_with(&outage, declares_a, Some(&circular)).await;
+
+    let Err(err) = outcome else {
+        panic!("a record pointing at a record pointing back never names an artifact");
+    };
+    let report = format!("{err:?}");
+    assert!(
+        report.contains("redirect"),
+        "a hand-edited lockfile must not be able to keep resolution requeueing forever: {report}"
+    );
+}
+
+#[tokio::test]
+async fn a_repository_that_did_not_serve_the_pom_does_not_place_the_coordinate() {
+    let publisher = MockServer::start().await;
+    serve(&publisher, "lib", "pom", pom("lib", "1.0.0", true, &[])).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&publisher)
+        .await;
+
+    let other = MockServer::start().await;
+    serve(
+        &other,
+        "lib",
+        "module",
+        module(
+            "lib",
+            &[redirecting_variant("jvmApiElements-published", "jvm", None, "lib-jvm")],
+        ),
+    )
+    .await;
+    serve(&other, "lib-jvm", "pom", pom("lib-jvm", "1.0.0", false, &[])).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&other)
+        .await;
+
+    let result = resolve_from(&[&publisher, &other], DECLARES_LIB)
+        .await
+        .expect("a marked POM with no `.module` beside it resolves from the POM");
+
+    assert_eq!(
+        names(&result),
+        vec!["lib"],
+        "the marker says a `.module` exists, not which repository may answer with one, and \
+         whichever one does decides what the coordinate resolves to: {:?}",
+        names(&result)
     );
 }

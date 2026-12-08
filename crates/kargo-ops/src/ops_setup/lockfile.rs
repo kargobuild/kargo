@@ -69,6 +69,14 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
         return true;
     }
 
+    // And once per declaration, not only once per package: a declaration that
+    // split across platforms recorded each target's variant on a different
+    // package, so a target added since then is one no package on its own is
+    // missing anything for.
+    if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
+        return true;
+    }
+
     // An accurate lockfile is still not enough: the build compiles against
     // the JARs themselves, so one missing from the cache means resolving
     // again to fetch it.

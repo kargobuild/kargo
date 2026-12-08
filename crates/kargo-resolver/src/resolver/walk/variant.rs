@@ -14,6 +14,7 @@ use kargo_core::target::KotlinTarget;
 use kargo_maven::module::{Criteria, Module};
 
 use super::super::request::{QueueEntry, Request};
+use super::super::reuse::Placed;
 use super::Walk;
 
 // Only so a module whose variants point back at it cannot spin.
@@ -75,6 +76,39 @@ pub(super) fn placements(module: &Module, asked: &QueueEntry) -> miette::Result<
     Ok(found.into_values().collect())
 }
 
+// `None` when the record answers for none of `wanted`.
+fn replaying(placed: &Placed, wanted: &[KotlinTarget]) -> Option<Placement> {
+    let targets: Vec<KotlinTarget> = wanted
+        .iter()
+        .copied()
+        .filter(|&target| placed.chose(target).is_some())
+        .collect();
+    if targets.is_empty() {
+        return None;
+    }
+
+    Some(Placement {
+        group: placed.group.clone(),
+        artifact: placed.artifact.clone(),
+        version: placed.version.clone(),
+        variants: targets
+            .iter()
+            .filter_map(|&target| Some((target.to_string(), placed.chose(target)?.to_string())))
+            .collect(),
+        targets,
+    })
+}
+
+fn staying(entry: &QueueEntry, targets: Vec<KotlinTarget>) -> Placement {
+    Placement {
+        group: entry.group.clone(),
+        artifact: entry.artifact.clone(),
+        version: entry.version.clone(),
+        targets,
+        variants: BTreeMap::new(),
+    }
+}
+
 impl Placement {
     /// Whether this placement is the coordinate that was already asked for.
     pub(super) fn is_at(&self, entry: &QueueEntry) -> bool {
@@ -111,13 +145,25 @@ impl Walk<'_> {
     // `None`: every target this entry served resolves elsewhere, and has been
     // requeued there.
     pub(super) fn placed(&mut self, entry: QueueEntry) -> Option<QueueEntry> {
-        let Some(module) = self.modules.get(&entry.coord_key()) else {
-            return self.replayed(entry);
+        let found = match self.modules.get(&entry.coord_key()) {
+            Some(module) => placements(module, &entry),
+            None => Ok(self.replayed(&entry)),
         };
+        let placements = match found {
+            Ok(placements) => placements,
+            Err(e) => {
+                self.failure = Some(e);
+                return None;
+            }
+        };
+        if placements.is_empty() {
+            return Some(entry);
+        }
         // Accepting the coordinate here instead would put whatever the chain
         // last pointed at into the graph without ever asking whether this
         // target can consume it. Absent or unusable metadata is the POM
-        // fallback; a chain this long is a broken publication.
+        // fallback; a chain this long is a broken publication, and a hand-edited
+        // lockfile whose records point in a circle is the same shape.
         if entry.hops >= MAX_REDIRECTS {
             self.failure = Some(
                 kargo_util::errors::KargoError::VariantRedirects {
@@ -129,17 +175,10 @@ impl Walk<'_> {
             return None;
         }
 
-        let placements = match placements(module, &entry) {
-            Ok(placements) => placements,
-            Err(e) => {
-                self.failure = Some(e);
-                return None;
-            }
-        };
-        if placements.is_empty() {
-            return Some(entry);
-        }
+        self.spread(entry, placements)
+    }
 
+    fn spread(&mut self, entry: QueueEntry, placements: Vec<Placement>) -> Option<QueueEntry> {
         let mut stays = None;
         for placement in placements {
             if placement.is_at(&entry) {
@@ -158,51 +197,39 @@ impl Walk<'_> {
     }
 
     // Metadata that cannot be reached is not evidence that a dependency stopped
-    // being multiplatform. `Kargo.lock` recorded which coordinate the
-    // declaration resolved to, so an outage replays that rather than resolving
-    // the POM's own coordinate and overwriting the record with it.
-    fn replayed(&mut self, entry: QueueEntry) -> Option<QueueEntry> {
+    // being multiplatform. `Kargo.lock` recorded which coordinate each of the
+    // declaration's targets resolved to, so an outage replays those rather than
+    // resolving the POM's own coordinate and overwriting the record with it.
+    fn replayed(&self, entry: &QueueEntry) -> Vec<Placement> {
         let Some(recorded) = self.placements.get(&entry.coord_key()) else {
-            return Some(entry);
+            return Vec::new();
         };
-        if !recorded.covers(&entry.targets) {
-            return Some(entry);
+
+        let mut wanted = entry.targets.clone();
+        let mut placements = Vec::new();
+        for placed in recorded.iter().filter(|placed| !placed.is_at(&entry.coord_key())) {
+            let Some(placement) = replaying(placed, &wanted) else {
+                continue;
+            };
+            wanted.retain(|target| !placement.targets.contains(target));
+            placements.push(placement);
         }
-        let placed = (
-            recorded.group.clone(),
-            recorded.artifact.clone(),
-            recorded.version.clone(),
-        );
-        if placed == (entry.group.clone(), entry.artifact.clone(), entry.version.clone()) {
-            return Some(entry);
+        if placements.is_empty() {
+            return Vec::new();
         }
 
-        let variants = recorded.variants.clone();
         tracing::debug!(
-            "{} has no reachable module metadata; replaying the placement Kargo.lock recorded",
+            "{} has no reachable module metadata; replaying the placements Kargo.lock recorded",
             entry.coord_key()
         );
-        let mut replayed = QueueEntry {
-            group: placed.0,
-            artifact: placed.1,
-            version: placed.2,
-            scope: entry.scope.clone(),
-            depth: entry.depth,
-            parent_key: entry.parent_key.clone(),
-            exclusions: entry.exclusions.clone(),
-            targets: entry.targets.clone(),
-            selection: Some(Selection {
-                from: entry.coord_key(),
-                variants,
-            }),
-            hops: entry.hops + 1,
-        };
-        if self.direct_keys.contains(&entry.key()) {
-            self.direct_keys.insert(replayed.key());
+        // A target with nothing recorded is one the declaration did not serve
+        // when the file was written, and the POM's own coordinate is all that
+        // is left to answer it -- for that target, not for the declaration,
+        // whose other platforms were recorded and still hold.
+        if !wanted.is_empty() {
+            placements.push(staying(entry, wanted));
         }
-        self.mediate(&mut replayed);
-        self.queue.push_front(replayed);
-        None
+        placements
     }
 
     // A redirect names a coordinate of its own, so what `Kargo.lock` pinned for

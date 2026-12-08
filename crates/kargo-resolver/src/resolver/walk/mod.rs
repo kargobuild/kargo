@@ -74,7 +74,7 @@ pub(super) struct Walk<'a> {
     locked: HashMap<String, String>,
     /// The placements the previous lockfile recorded, which stand in for
     /// metadata this run cannot reach.
-    placements: HashMap<String, super::reuse::Placed>,
+    placements: HashMap<String, Vec<super::reuse::Placed>>,
     /// `package.kotlin`: the version every [`KOTLIN_RELEASE_GROUP`] artifact
     /// is aligned to. Already the authority for the stdlib the toolchain puts
     /// on the classpath, so letting Maven choose a second one is the
@@ -133,7 +133,7 @@ impl<'a> Walk<'a> {
                 group: coord.group_id.clone(),
                 artifact: coord.artifact_id.clone(),
                 version: coord.version.clone(),
-                targets: self.targets_for(declared),
+                targets: declared.targets(&self.targets),
                 scope: declared.scope().to_string(),
                 depth: 1,
                 parent_key: None,
@@ -141,18 +141,6 @@ impl<'a> Walk<'a> {
                 selection: None,
                 hops: 0,
             });
-        }
-    }
-
-    // A processor runs on the JVM whatever the project compiles for, and a
-    // `[target.<name>.dependencies]` entry is only that target's.
-    fn targets_for(&self, declared: &Declared) -> Vec<KotlinTarget> {
-        if matches!(declared.scope(), "ksp" | "kapt") {
-            return vec![KotlinTarget::Jvm];
-        }
-        match declared.only() {
-            Some(target) => vec![target],
-            None => self.targets.clone(),
         }
     }
 
@@ -209,13 +197,18 @@ impl<'a> Walk<'a> {
             tasks.spawn(async move {
                 let _permit = sem.acquire().await;
                 let source = Source::new(&client, &repos, &cache);
-                let pom = source.resolve(&group, &artifact, &version).await;
-                let module = match &pom {
-                    Ok(Some(pom)) if pom.gradle_metadata => {
-                        module::resolve(&client, &repos, &cache, &group, &artifact, &version).await
+                let served = source.served(&group, &artifact, &version).await;
+                // Not every configured repository: the `.module` decides which
+                // artifact the coordinate resolves to, and a repository that
+                // did not publish the POM is not entitled to answer that.
+                let module = match &served {
+                    Ok(Some(served)) if served.pom.gradle_metadata => {
+                        let from = served.repository.map_or(repos.as_slice(), std::slice::from_ref);
+                        module::resolve(&client, from, &cache, &group, &artifact, &version).await
                     }
                     _ => None,
                 };
+                let pom = served.map(|found| found.map(|served| served.pom));
                 (format!("{group}:{artifact}:{version}"), pom, module)
             });
         }

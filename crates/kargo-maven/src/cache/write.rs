@@ -2,27 +2,24 @@
 //! arriving whole.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Whether a coordinate from a POM or a `.module` file stays inside the store.
 ///
-/// Split as `coordinate_dir` splits it, not read as written: a group's dots
-/// become separators, so `.evil` is `["", "evil"]` and joining that reaches the
-/// filesystem root.
+/// Every segment has to be one ordinary name, split as `coordinate_dir` splits
+/// it rather than read as written: a group's dots become separators, so
+/// `.evil` is `["", "evil"]` and joining that reaches the filesystem root. A
+/// colon is refused along with them so the answer does not depend on the host
+/// -- `C:lib` is an ordinary name on Linux, and on Windows it is
+/// drive-relative, which `Path::join` resolves by discarding the store root.
 ///
 /// # Errors
 ///
 /// `KargoError::Fs`, naming the segment that would have escaped.
 pub(super) fn contained(group: &str, artifact: &str, version: &str, filename: &str) -> miette::Result<()> {
     for segment in group.split('.').chain([artifact, version, filename]) {
-        let escapes = segment.is_empty()
-            || segment == "."
-            || segment == ".."
-            || segment.contains('/')
-            || segment.contains('\\')
-            || Path::new(segment).is_absolute();
-        if escapes {
+        if !is_one_plain_name(segment) {
             return Err(kargo_util::errors::KargoError::Fs {
                 message: format!(
                     "refusing to cache {group}:{artifact}:{version}: `{segment}` would place the \
@@ -33,6 +30,14 @@ pub(super) fn contained(group: &str, artifact: &str, version: &str, filename: &s
         }
     }
     Ok(())
+}
+
+fn is_one_plain_name(segment: &str) -> bool {
+    if segment.contains(['/', '\\', ':']) {
+        return false;
+    }
+    let mut components = Path::new(segment).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
 // The rename is the point: a reader of a machine-wide store sees either the

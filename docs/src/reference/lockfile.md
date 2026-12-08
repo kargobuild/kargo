@@ -132,6 +132,7 @@ That is a defensible choice — just know it does nothing for your users.
 | `kargo update` | Versions re-resolved within the allowed range. |
 | `kargo lock` | Full re-resolution from the manifest. |
 | Editing `Kargo.toml` by hand | The next build detects the mismatch and re-resolves. |
+| Declaring a new target | Re-resolved: a multiplatform dependency has an artifact per platform, and the new target has none yet. |
 | `kargo build` with a current lockfile | No resolution at all. |
 
 ## Merge conflicts

@@ -1,7 +1,7 @@
 //! `Kargo.lock`: the resolved package list, its ordering, and the staleness check against a
 //! manifest.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -102,6 +102,11 @@ impl LockedPackage {
     /// Whether this entry carries the [`TOOL_SCOPE`].
     pub fn is_tool(&self) -> bool {
         self.scope.as_deref() == Some(TOOL_SCOPE)
+    }
+
+    /// `group:artifact:version`, the coordinate this entry locks.
+    pub fn coordinate(&self) -> String {
+        format!("{}:{}:{}", self.group, self.name, self.version)
     }
 
     /// What the package publishes. Absent in the file means
@@ -230,10 +235,43 @@ impl Lockfile {
     /// finds nothing and every build resolves the graph again.
     fn answers(&self, (group, artifact, version): &(String, String, String)) -> bool {
         let coordinate = format!("{group}:{artifact}:{version}");
-        self.package.iter().any(|p| {
-            (&p.group, &p.name, &p.version) == (group, artifact, version)
-                || p.selection.as_ref().is_some_and(|s| s.from == coordinate)
-        })
+        self.package
+            .iter()
+            .any(|p| p.coordinate() == coordinate || p.selection.as_ref().is_some_and(|s| s.from == coordinate))
+    }
+
+    /// Whether each declaration's placements cover the targets it resolves
+    /// for, as `declared` pairs its `group:artifact:version` with them.
+    ///
+    /// [`covers_targets`](Self::covers_targets) asks this of one package at a
+    /// time, which a split declaration passes without answering it: the
+    /// package that holds the JVM jar records no iOS variant because another
+    /// package does, and a target neither of them records is one no package
+    /// claims to be missing.
+    pub fn covers_declarations(&self, declared: &[(String, Vec<String>)]) -> bool {
+        declared
+            .iter()
+            .all(|(coordinate, targets)| self.covers_declaration(coordinate, targets))
+    }
+
+    fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
+        let mut covered: BTreeSet<&str> = BTreeSet::new();
+        for pkg in self.dependencies() {
+            if let Some(selection) = pkg.selection.as_ref().filter(|s| s.from == coordinate) {
+                covered.extend(selection.variants.keys().map(String::as_str));
+                continue;
+            }
+            if pkg.coordinate() != coordinate {
+                continue;
+            }
+            // Narrowed to none of them means every one of them, so there is
+            // nothing a platform artifact was needed for.
+            if pkg.targets.is_empty() {
+                return true;
+            }
+            covered.extend(pkg.targets.iter().map(String::as_str));
+        }
+        targets.iter().all(|target| covered.contains(target.as_str()))
     }
 
     /// Whether every selection in the file covers each of `targets`.

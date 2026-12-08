@@ -17,8 +17,10 @@ pub(super) struct Recorded {
     /// declaration invalidated.
     pub(super) versions: HashMap<String, String>,
     /// The placements it recorded, by the coordinate whose declaration each
-    /// answered.
-    pub(super) placements: HashMap<String, Placed>,
+    /// answered. Every one of them: a multiplatform declaration places one
+    /// artifact per platform, so keeping a single placement per coordinate
+    /// would leave the other platforms with nothing to replay.
+    pub(super) placements: HashMap<String, Vec<Placed>>,
 }
 
 /// A placement `Kargo.lock` already recorded.
@@ -34,14 +36,18 @@ pub(super) struct Placed {
 }
 
 impl Placed {
-    /// Whether this placement speaks for every one of `targets`.
+    /// Whether this placement is the coordinate `Kargo.lock` recorded it for,
+    /// which is the file saying the declaration stayed where it was asked for.
+    pub(super) fn is_at(&self, coordinate: &str) -> bool {
+        format!("{}:{}:{}", self.group, self.artifact, self.version) == coordinate
+    }
+
+    /// The variant `target` took here, where this placement recorded one.
     ///
-    /// A target added since the lockfile was written is not one it can answer
-    /// for, and guessing would record a variant nothing chose.
-    pub(super) fn covers(&self, targets: &[KotlinTarget]) -> bool {
-        targets
-            .iter()
-            .all(|target| self.variants.contains_key(&target.to_string()))
+    /// A target added since the lockfile was written took none, and guessing
+    /// would record a variant nothing chose.
+    pub(super) fn chose(&self, target: KotlinTarget) -> Option<&str> {
+        self.variants.get(&target.to_string()).map(String::as_str)
     }
 }
 
@@ -62,23 +68,23 @@ pub(super) fn recorded(direct: &[Declared], lockfile: Option<&Lockfile>, pin_ver
 
 // Keyed on the full coordinate the declaration had, version included, so a
 // bumped declaration matches nothing and is resolved rather than replayed.
-fn recorded_placements(lockfile: Option<&Lockfile>) -> HashMap<String, Placed> {
+fn recorded_placements(lockfile: Option<&Lockfile>) -> HashMap<String, Vec<Placed>> {
     let Some(lockfile) = lockfile else {
         return HashMap::new();
     };
-    lockfile
-        .dependencies()
-        .filter_map(|pkg| {
-            let selection = pkg.selection.as_ref()?;
-            let placed = Placed {
-                group: pkg.group.clone(),
-                artifact: pkg.name.clone(),
-                version: pkg.version.clone(),
-                variants: selection.variants.clone(),
-            };
-            Some((selection.from.clone(), placed))
-        })
-        .collect()
+    let mut found: HashMap<String, Vec<Placed>> = HashMap::new();
+    for pkg in lockfile.dependencies() {
+        let Some(selection) = pkg.selection.as_ref() else {
+            continue;
+        };
+        found.entry(selection.from.clone()).or_default().push(Placed {
+            group: pkg.group.clone(),
+            artifact: pkg.name.clone(),
+            version: pkg.version.clone(),
+            variants: selection.variants.clone(),
+        });
+    }
+    found
 }
 
 // A direct dependency whose manifest version moved invalidates its whole

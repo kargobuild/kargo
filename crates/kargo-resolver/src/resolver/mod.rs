@@ -229,9 +229,35 @@ impl Declared {
         &self.scope
     }
 
-    pub(crate) fn only(&self) -> Option<KotlinTarget> {
-        self.only
+    // A processor runs on the JVM whatever the project compiles for, and a
+    // `[target.<name>.dependencies]` entry is only that target's.
+    pub(crate) fn targets(&self, project: &[KotlinTarget]) -> Vec<KotlinTarget> {
+        if matches!(self.scope.as_str(), "ksp" | "kapt") {
+            return vec![KotlinTarget::Jvm];
+        }
+        match self.only {
+            Some(target) => vec![target],
+            None => project.to_vec(),
+        }
     }
+}
+
+/// Every declaration the manifest makes, as the coordinate it names and the
+/// targets resolution answers it for.
+///
+/// Public because a freshness check has to ask the same question: a
+/// declaration that resolved to one artifact per platform records a variant
+/// for each on a different package, so only the declaration knows how many
+/// platforms the file still has to account for.
+pub fn declarations(manifest: &Manifest) -> Vec<(String, Vec<String>)> {
+    let project = declared_targets(manifest);
+    collect_direct_deps(manifest)
+        .iter()
+        .map(|declared| {
+            let targets = declared.targets(&project).iter().map(ToString::to_string).collect();
+            (declared.coord.to_string(), targets)
+        })
+        .collect()
 }
 
 fn resolve_dep_coordinate(dep: &Dependency, _name: &str, manifest: &Manifest) -> Option<MavenCoordinate> {

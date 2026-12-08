@@ -115,6 +115,10 @@ fn a_coordinate_that_would_escape_the_store_is_refused() {
         (".evil", "lib", "1.0.0"),
         ("...", "lib", "1.0.0"),
         ("com..example", "lib", "1.0.0"),
+        ("C:", "lib", "1.0.0"),
+        ("com.example", "C:lib", "1.0.0"),
+        ("com.example", "lib", "C:1.0.0"),
+        ("com.example", "lib", "..\\..\\escaped"),
     ] {
         let stored = cache.put(group, artifact, version, "x.jar", b"payload");
 

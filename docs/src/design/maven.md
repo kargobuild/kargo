@@ -79,8 +79,12 @@ Gradle writes a marker into every POM it publishes module metadata beside, and
 Kargo reads that marker the way Gradle does. So a POM-only graph costs one
 request per coordinate as before, and a `.module` published without the marker
 in its POM — which nothing in the Gradle toolchain produces — is not consulted.
-A repository that serves an unusable `.module` does not settle the question
-either: the search carries on to the next configured repository.
+
+Where Kargo looks for it is the repository that served the POM. The file
+decides which artifact the coordinate resolves to, and that is not a question
+another repository in your list gets to answer, however the marker got there. A
+file that does not parse is neither cached nor acted on: the coordinate falls
+back to its POM.
 
 > **Status:** 🟡 Variant selection picks the artifact; a variant's own
 > dependency list is not read yet, so transitive dependencies — and the

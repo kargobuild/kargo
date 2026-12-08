@@ -562,3 +562,83 @@ fn a_lockfile_with_no_selections_covers_every_target() {
 
     assert!(lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]));
 }
+
+const DECLARED: &str = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0";
+
+fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackageInfo {
+    ResolvedPackageInfo {
+        group: "org.jetbrains.kotlinx".to_string(),
+        artifact: artifact.to_string(),
+        version: "1.11.0".to_string(),
+        scope: Some("compile".to_string()),
+        source: None,
+        checksum: None,
+        targets: targets.iter().map(|t| (*t).to_string()).collect(),
+        packaging: None,
+        selection: (!variants.is_empty()).then(|| Selection {
+            from: DECLARED.to_string(),
+            variants: variants
+                .iter()
+                .map(|t| ((*t).to_string(), "apiElements".to_string()))
+                .collect(),
+        }),
+        dependencies: vec![],
+    }
+}
+
+fn declaring(targets: &[&str]) -> [(String, Vec<String>); 1] {
+    [(DECLARED.to_string(), targets.iter().map(|t| (*t).to_string()).collect())]
+}
+
+#[test]
+fn a_declaration_split_across_platforms_is_covered_by_the_halves_together() {
+    let lockfile = Lockfile::generate(vec![
+        placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
+        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+    ]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
+        "one package holds the JVM jar and the other the iOS klib, and between them every \
+         target the declaration resolves for has an artifact"
+    );
+}
+
+#[test]
+fn a_target_added_to_a_split_declaration_makes_the_lockfile_stale() {
+    let lockfile = Lockfile::generate(vec![
+        placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
+        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+    ]);
+
+    assert!(
+        !lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64", "ios-x64"])),
+        "neither package serves the new target, so asking each on its own finds nothing \
+         missing while the artifact the target needs was never resolved"
+    );
+}
+
+#[test]
+fn a_declaration_resolved_where_it_was_asked_for_covers_every_target() {
+    let lockfile = Lockfile::generate(vec![placed("kotlinx-coroutines-core", &[], &[])]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
+        "a dependency that publishes its own files is every target's, and demanding a variant \
+         per target here would re-resolve on every build"
+    );
+}
+
+#[test]
+fn a_declaration_half_in_place_and_half_redirected_is_covered_by_both() {
+    let lockfile = Lockfile::generate(vec![
+        placed("kotlinx-coroutines-core", &["jvm"], &[]),
+        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+    ]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
+        "the JVM took the coordinate it was asked for, which records no selection, so reading \
+         only the redirects would call a current lockfile stale"
+    );
+}
