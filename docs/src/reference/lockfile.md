@@ -67,6 +67,10 @@ recorded in any POM:
 | `from` | string | The `group:artifact:version` whose declaration this coordinate answers. It is what lets a build recognise that the lockfile already covers what your manifest asks for. |
 | `variants` | table | The variant each target took, by target name. |
 
+A target can also reach the package through another dependency's POM, which
+names an artifact outright and chooses no variant. Such a target appears in
+`targets` without appearing here.
+
 ```toml
 [package.selection]
 from = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"

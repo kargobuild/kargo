@@ -38,13 +38,6 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     Ok(())
 }
 
-fn target_names(manifest: &Manifest) -> Vec<String> {
-    kargo_resolver::resolver::declared_targets(manifest)
-        .iter()
-        .map(ToString::to_string)
-        .collect()
-}
-
 fn declares_no_dependencies(manifest: &Manifest) -> bool {
     manifest.dependencies.is_empty()
         && manifest.dev_dependencies.is_empty()
@@ -65,13 +58,7 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
     // Matching versions are not enough once targets are in play: a target
     // added since the lockfile was written has no variant recorded for it, and
     // the per-platform artifacts it needs were never resolved.
-    // Once per declaration, and once per package for a coordinate no
-    // declaration names: a declaration that split across platforms recorded
-    // each target's variant on a different package, so a target added since
-    // then is one no package on its own is missing anything for.
-    if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest))
-        || !lockfile.covers_targets(&target_names(manifest))
-    {
+    if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
         return true;
     }
 

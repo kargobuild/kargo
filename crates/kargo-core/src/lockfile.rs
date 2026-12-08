@@ -243,11 +243,18 @@ impl Lockfile {
     /// Whether each declaration's placements cover the targets it resolves
     /// for, as `declared` pairs its `group:artifact:version` with them.
     ///
-    /// [`covers_targets`](Self::covers_targets) asks this of one package at a
-    /// time, which a split declaration passes without answering it: the
-    /// package that holds the JVM jar records no iOS variant because another
-    /// package does, and a target neither of them records is one no package
-    /// claims to be missing.
+    /// Adding a target changes what resolution produces, because a
+    /// multiplatform dependency selects one artifact per platform. A file
+    /// resolved before the target was declared records no variant for it, and
+    /// the coordinates it would have selected are simply absent -- so the lock
+    /// is stale however well its declared versions still match.
+    ///
+    /// Per declaration, and not per package: a package records a variant for
+    /// the targets that reached it through variant selection, and carries the
+    /// targets that reached it through another dependency's POM alongside
+    /// them. Which of the two a target took is not re-derivable from the file,
+    /// so asking a package to show a variant for every target it serves calls
+    /// a current lockfile stale and re-resolves the graph on every build.
     pub fn covers_declarations(&self, declared: &[(String, Vec<String>)]) -> bool {
         declared
             .iter()
@@ -272,39 +279,6 @@ impl Lockfile {
             covered.extend(pkg.targets.iter().map(String::as_str));
         }
         targets.iter().all(|target| covered.contains(target.as_str()))
-    }
-
-    /// Whether every selection in the file covers each of `targets`.
-    ///
-    /// Adding a target changes what resolution produces, because a
-    /// multiplatform dependency selects one artifact per platform. A file
-    /// resolved before the target was declared records no variant for it, and
-    /// the coordinates it would have selected are simply absent -- so the lock
-    /// is stale however well its declared versions still match.
-    ///
-    /// A package whose declaration is answered for every one of `targets` is
-    /// not asked again: a target reaches a platform artifact through another
-    /// dependency's POM as readily as through a variant, and that path chose
-    /// no variant and needs none.
-    pub fn covers_targets(&self, targets: &[String]) -> bool {
-        self.dependencies().all(|pkg| self.covers_package(pkg, targets))
-    }
-
-    // The declaration has to answer for every target, not merely for its own:
-    // a `[target.<name>.dependencies]` entry covers its target by definition
-    // and says nothing about a path that reaches the same coordinate for the
-    // rest, so this package is still the only evidence for those.
-    fn covers_package(&self, pkg: &LockedPackage, targets: &[String]) -> bool {
-        let Some(selection) = pkg.selection.as_ref() else {
-            return true;
-        };
-        if self.covers_declaration(&selection.from, targets) {
-            return true;
-        }
-        targets
-            .iter()
-            .filter(|target| pkg.serves(target))
-            .all(|target| selection.variants.contains_key(target))
     }
 
     /// Look up a locked version for a given `group:artifact`.
