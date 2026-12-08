@@ -83,7 +83,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # Hashing
 sha1 = "0.10"
 sha2 = "0.10"
-md-5 = "0.10"
+md-5 = "0.11"
 
 # Version parsing
 semver = { version = "1", features = ["serde"] }
