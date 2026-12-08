@@ -39,9 +39,12 @@ pub fn escapes_layout<'a>(group: &'a str, artifact: &'a str, version: &'a str) -
 /// A colon is refused with the separators so the answer does not depend on the
 /// host: `C:lib` is an ordinary name on Linux, and on Windows it is
 /// drive-relative, which `Path::join` resolves by discarding the root it was
-/// joined onto.
+/// joined onto. A percent is refused because the URL parser reads `%2e%2e` and
+/// `.%2e` as dot segments and removes them, so they leave the base path as
+/// surely as `..` does -- and nothing in a Maven coordinate is written
+/// percent-encoded.
 pub fn is_one_plain_name(name: &str) -> bool {
-    if name.contains(['/', '\\', ':']) {
+    if name.contains(['/', '\\', ':', '%']) {
         return false;
     }
     let mut components = std::path::Path::new(name).components();

@@ -282,21 +282,23 @@ impl Lockfile {
     /// the coordinates it would have selected are simply absent -- so the lock
     /// is stale however well its declared versions still match.
     ///
-    /// `declared` is what [`covers_declarations`](Self::covers_declarations)
-    /// reads, and a package whose declaration is answered in full there is not
-    /// asked again: a target reaches a platform artifact through another
+    /// A package whose declaration is answered for every one of `targets` is
+    /// not asked again: a target reaches a platform artifact through another
     /// dependency's POM as readily as through a variant, and that path chose
     /// no variant and needs none.
-    pub fn covers_targets(&self, targets: &[String], declared: &[(String, Vec<String>)]) -> bool {
-        self.dependencies()
-            .all(|pkg| self.covers_package(pkg, targets, declared))
+    pub fn covers_targets(&self, targets: &[String]) -> bool {
+        self.dependencies().all(|pkg| self.covers_package(pkg, targets))
     }
 
-    fn covers_package(&self, pkg: &LockedPackage, targets: &[String], declared: &[(String, Vec<String>)]) -> bool {
+    // The declaration has to answer for every target, not merely for its own:
+    // a `[target.<name>.dependencies]` entry covers its target by definition
+    // and says nothing about a path that reaches the same coordinate for the
+    // rest, so this package is still the only evidence for those.
+    fn covers_package(&self, pkg: &LockedPackage, targets: &[String]) -> bool {
         let Some(selection) = pkg.selection.as_ref() else {
             return true;
         };
-        if self.covers_declaration(&selection.from, resolves_for(&selection.from, targets, declared)) {
+        if self.covers_declaration(&selection.from, targets) {
             return true;
         }
         targets
@@ -324,15 +326,6 @@ impl Lockfile {
     pub fn is_empty(&self) -> bool {
         self.package.is_empty()
     }
-}
-
-// The targets a coordinate's own declaration resolves for, or the project's
-// own where nothing declared it and a POM reached it.
-fn resolves_for<'a>(coordinate: &str, targets: &'a [String], declared: &'a [(String, Vec<String>)]) -> &'a [String] {
-    declared
-        .iter()
-        .find(|(name, _)| name == coordinate)
-        .map_or(targets, |(_, resolved_for)| resolved_for.as_slice())
 }
 
 /// A transport struct for lockfile generation, independent of resolver types.

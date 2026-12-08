@@ -524,11 +524,11 @@ fn a_target_with_no_recorded_selection_makes_the_lockfile_stale() {
     let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &[]);
 
     assert!(
-        lockfile.covers_targets(&["jvm".to_string()], &[]),
+        lockfile.covers_targets(&["jvm".to_string()]),
         "the selection records what the JVM took, so the JVM is covered"
     );
     assert!(
-        !lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()], &[]),
+        !lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
         "a target added since the lockfile was written never had its per-platform artifact          resolved, so matching versions are not enough to call the lock current"
     );
 }
@@ -538,7 +538,7 @@ fn a_selection_narrowed_to_one_target_covers_the_others_by_not_serving_them() {
     let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
 
     assert!(
-        lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()], &[]),
+        lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
         "this entry is the JVM's artifact; iOS is served by a different one, and demanding a          variant for it here would re-resolve every build"
     );
 }
@@ -560,7 +560,7 @@ fn a_lockfile_with_no_selections_covers_every_target() {
         }],
     };
 
-    assert!(lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()], &[]));
+    assert!(lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]));
 }
 
 const DECLARED: &str = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0";
@@ -652,9 +652,25 @@ fn a_target_that_reached_a_package_through_a_pom_needs_no_variant_there() {
     let targets = ["jvm".to_string(), "ios-arm64".to_string()];
 
     assert!(
-        lockfile.covers_targets(&targets, &declaring(&["jvm", "ios-arm64"])),
+        lockfile.covers_targets(&targets),
         "another dependency's POM can name the JVM artifact outright, which clears its target \
          list without choosing a variant; demanding one made a current lockfile re-resolve on \
          every build"
+    );
+}
+
+#[test]
+fn a_target_scoped_declaration_is_covered_without_answering_for_the_other_targets() {
+    let lockfile = Lockfile::generate(vec![placed("kotlinx-coroutines-core-jvm", &[], &["jvm"])]);
+    let targets = ["jvm".to_string(), "ios-arm64".to_string()];
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm"])),
+        "a declaration resolved for the JVM alone is answered by the JVM artifact it placed"
+    );
+    assert!(
+        !lockfile.covers_targets(&targets),
+        "and answering for the JVM says nothing about iOS, which reaches the same coordinate \
+         through the rest of the manifest with no artifact recorded for it"
     );
 }

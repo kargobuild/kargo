@@ -200,8 +200,12 @@ impl Walk<'_> {
     // being multiplatform. `Kargo.lock` recorded which coordinate each of the
     // declaration's targets resolved to, so an outage replays those rather than
     // resolving the POM's own coordinate and overwriting the record with it.
+    //
+    // Keyed on the declaration rather than this entry's own coordinate: a
+    // chain's intermediate hop is not what the file recorded a placement for,
+    // and resolving it from its POM would strand the declaration half way.
     fn replayed(&self, entry: &QueueEntry) -> Vec<Placement> {
-        let Some(recorded) = self.placements.get(&entry.coord_key()) else {
+        let Some(recorded) = self.placements.get(&entry.declared_at()) else {
             return Vec::new();
         };
 

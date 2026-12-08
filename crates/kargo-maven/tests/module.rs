@@ -349,7 +349,7 @@ fn a_jvm_target_cannot_consume_an_android_only_library() {
 
 #[test]
 fn a_redirect_that_addresses_a_path_of_its_own_makes_the_file_unusable() {
-    for group in ["..", "../../etc", ".private", "com/example", "C:"] {
+    for group in ["..", "../../etc", ".private", "com/example", "C:", "%2e%2e", ".%2E"] {
         let escaping = format!(
             r#", "available-at": {{"url": "../x", "group": "{group}",
                  "module": "lib-jvm", "version": "1.0.0"}}"#

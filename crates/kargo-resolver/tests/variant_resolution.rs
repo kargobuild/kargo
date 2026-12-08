@@ -834,12 +834,12 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
 }
 
 #[tokio::test]
-async fn recorded_redirects_that_point_in_a_circle_fail_rather_than_spinning() {
+async fn recorded_placements_that_pass_a_target_between_them_fail_rather_than_spinning() {
     let outage = without_metadata().await;
     let circular = kargo_core::lockfile::Lockfile {
         package: vec![
-            recorded("a", "com.example:a2:1.0.0"),
             recorded("a2", "com.example:a:1.0.0"),
+            recorded("a3", "com.example:a:1.0.0"),
         ],
     };
     let declares_a = "
@@ -850,12 +850,63 @@ a = \"com.example:a:1.0.0\"
     let outcome = resolve_with(&outage, declares_a, Some(&circular)).await;
 
     let Err(err) = outcome else {
-        panic!("a record pointing at a record pointing back never names an artifact");
+        panic!("two records claiming the same target hand it back and forth forever");
     };
     let report = format!("{err:?}");
     assert!(
         report.contains("redirect"),
         "a hand-edited lockfile must not be able to keep resolution requeueing forever: {report}"
+    );
+}
+
+// `relay`'s own metadata is there and the hop it points at has none, which is
+// what a partial outage or a pruned mirror looks like.
+async fn without_mid_metadata() -> MockServer {
+    let server = MockServer::start().await;
+    serve(&server, "relay", "pom", pom("relay", "1.0.0", true, &[])).await;
+    serve(
+        &server,
+        "relay",
+        "module",
+        module(
+            "relay",
+            &[redirecting_variant("jvmApiElements", "jvm", None, "relay-mid")],
+        ),
+    )
+    .await;
+    serve(&server, "relay-mid", "pom", pom("relay-mid", "1.0.0", true, &[])).await;
+    serve(&server, "relay-jvm", "pom", pom("relay-jvm", "1.0.0", true, &[])).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn an_intermediate_hop_with_no_metadata_replays_the_declaration_record() {
+    let served = repository().await;
+    let declares_relay = "
+[dependencies]
+relay = \"com.example:relay:1.0.0\"
+";
+    let lock = as_lockfile(&resolve(&served, declares_relay).await.expect("every file is served"));
+
+    let partial = without_mid_metadata().await;
+    let again = resolve_with(&partial, declares_relay, Some(&lock))
+        .await
+        .expect("the POMs are still served");
+
+    assert!(
+        names(&again).contains(&"relay-jvm"),
+        "the file recorded this placement for the declaration, and the hop whose metadata is \
+         missing is not what it was recorded under: {:?}",
+        names(&again)
+    );
+    assert!(
+        !names(&again).contains(&"relay-mid"),
+        "so the chain must not be left standing half way: {:?}",
+        names(&again)
     );
 }
 
