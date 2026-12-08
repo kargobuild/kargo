@@ -124,6 +124,11 @@ impl LocalCache {
     }
 
     fn find(&self, group: &str, artifact: &str, version: &str, filename: &str) -> Option<PathBuf> {
+        // A read is bounded by the same rule as a write: `.evil` splits to
+        // `["", "evil"]`, and joining that reads from the filesystem root.
+        if repository::escapes_layout(group, artifact, version).is_some() {
+            return None;
+        }
         std::iter::once(&self.store)
             .chain(&self.overlays)
             .map(|root| coordinate_dir(root, group, artifact, version).join(filename))
@@ -266,8 +271,11 @@ impl LocalCache {
     ///
     /// # Errors
     ///
-    /// If the download fails, or if the POM arrived but cannot be stored.
-    /// A repository that does not have it is `Ok(None)`, not an error.
+    /// If the download fails, or if the POM arrived but cannot be stored. A
+    /// repository that does not have it is `Ok(None)`, not an error;
+    /// `KargoError::MavenMetadata` for a coordinate that would address a path
+    /// outside the repository's layout, which is refused before the request is
+    /// built rather than after the response arrives.
     pub async fn fetch_pom(
         &self,
         client: &reqwest::Client,
@@ -278,6 +286,16 @@ impl LocalCache {
     ) -> miette::Result<Option<Pom>> {
         if let Some(pom) = self.get_pom(group, artifact, version) {
             return Ok(Some(pom));
+        }
+        if let Some(segment) = repository::escapes_layout(group, artifact, version) {
+            return Err(kargo_util::errors::KargoError::MavenMetadata {
+                message: format!(
+                    "refusing to request {group}:{artifact}:{version}: `{segment}` addresses a \
+                     path outside {}",
+                    repo.url
+                ),
+            }
+            .into());
         }
 
         let url = repo.pom_url(group, artifact, version);

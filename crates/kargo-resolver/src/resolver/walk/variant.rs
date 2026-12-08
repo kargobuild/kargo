@@ -133,7 +133,7 @@ impl Placement {
             exclusions: from.exclusions.clone(),
             targets: self.targets.clone(),
             selection: Some(Selection {
-                from: from.coord_key(),
+                from: from.declared_at(),
                 variants: self.variants.clone(),
             }),
             hops: from.hops + 1,
@@ -263,9 +263,12 @@ impl Walk<'_> {
         self.graph.merge_reach(node, reach)
     }
 
-    // Empty means every target, which is what the lockfile omits the field for.
+    // Empty means every target, which is what the lockfile omits the field
+    // for. Which targets, not how many: a processor is resolved for the JVM
+    // whatever the project builds for, so counting would record an
+    // Android-only project's processor as the Android target's.
     pub(super) fn narrowed_targets(&self, entry: &QueueEntry) -> Vec<String> {
-        if entry.targets.len() >= self.targets.len() {
+        if self.targets.iter().all(|target| entry.targets.contains(target)) {
             return Vec::new();
         }
         entry.targets.iter().map(ToString::to_string).collect()

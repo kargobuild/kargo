@@ -65,15 +65,13 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
     // Matching versions are not enough once targets are in play: a target
     // added since the lockfile was written has no variant recorded for it, and
     // the per-platform artifacts it needs were never resolved.
-    if !lockfile.covers_targets(&target_names(manifest)) {
-        return true;
-    }
-
-    // And once per declaration, not only once per package: a declaration that
-    // split across platforms recorded each target's variant on a different
-    // package, so a target added since then is one no package on its own is
-    // missing anything for.
-    if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
+    // Once per declaration, and once per package for a coordinate no
+    // declaration names: a declaration that split across platforms recorded
+    // each target's variant on a different package, so a target added since
+    // then is one no package on its own is missing anything for.
+    let declared_for = kargo_resolver::resolver::declarations(manifest);
+    if !lockfile.covers_declarations(&declared_for) || !lockfile.covers_targets(&target_names(manifest), &declared_for)
+    {
         return true;
     }
 

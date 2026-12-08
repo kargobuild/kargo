@@ -346,3 +346,31 @@ fn a_jvm_target_cannot_consume_an_android_only_library() {
         "an Android library is not a desktop jar, so the compatibility runs one way only"
     );
 }
+
+#[test]
+fn a_redirect_that_addresses_a_path_of_its_own_makes_the_file_unusable() {
+    for group in ["..", "../../etc", ".private", "com/example", "C:"] {
+        let escaping = format!(
+            r#", "available-at": {{"url": "../x", "group": "{group}",
+                 "module": "lib-jvm", "version": "1.0.0"}}"#
+        );
+        let json = module(&[jvm_api("jvmApiElements-published", &escaping)]);
+
+        let refused = module::parse(&json);
+
+        assert!(
+            refused.is_err(),
+            "a redirect is the coordinate a URL and a cache path are built from, so `{group}` \
+             must not be one: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_redirect_still_parses() {
+    let json = module(&[jvm_api("jvmApiElements-published", &redirect("lib-jvm"))]);
+
+    let parsed = module::parse(&json).expect("a per-platform coordinate is what every redirect names");
+
+    assert_eq!(parsed.variants.len(), 1);
+}

@@ -261,6 +261,27 @@ async fn serve_jvm_only(server: &MockServer) {
         .await;
     }
 
+    // Two hops: `relay` points at a coordinate that points on again, which is
+    // the shape that loses the declaration if each hop records the last one.
+    for (artifact, to) in [("relay", "relay-mid"), ("relay-mid", "relay-jvm")] {
+        serve(server, artifact, "pom", pom(artifact, "1.0.0", true, &[])).await;
+        serve(
+            server,
+            artifact,
+            "module",
+            module(artifact, &[redirecting_variant("jvmApiElements", "jvm", None, to)]),
+        )
+        .await;
+    }
+    serve(server, "relay-jvm", "pom", pom("relay-jvm", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "relay-jvm",
+        "module",
+        module("relay-jvm", &[own_variant("jvmApiElements", "jvm", None)]),
+    )
+    .await;
+
     serve(server, "plain", "pom", pom("plain", "1.0.0", false, &[])).await;
     serve(
         server,
@@ -874,5 +895,50 @@ async fn a_repository_that_did_not_serve_the_pom_does_not_place_the_coordinate()
         "the marker says a `.module` exists, not which repository may answer with one, and \
          whichever one does decides what the coordinate resolves to: {:?}",
         names(&result)
+    );
+}
+
+#[tokio::test]
+async fn a_chain_of_redirects_records_the_declaration_it_started_from() {
+    let server = repository().await;
+    let declares_relay = "
+[dependencies]
+relay = \"com.example:relay:1.0.0\"
+";
+
+    let result = resolve(&server, declares_relay)
+        .await
+        .expect("a module pointing at a module that points on again still lands");
+
+    assert_eq!(
+        artifact(&result, "relay-jvm")
+            .selection
+            .as_ref()
+            .map(|s| s.from.as_str()),
+        Some("com.example:relay:1.0.0"),
+        "the intermediate coordinate is not what the manifest named, so recording it leaves \
+         nothing able to recognise the declaration this artifact answers"
+    );
+}
+
+#[tokio::test]
+async fn a_processor_is_recorded_for_the_jvm_it_runs_on() {
+    let server = repository().await;
+    let js_only = "
+[targets.js]
+
+[ksp]
+proc = \"com.example:plain:1.0.0\"
+";
+
+    let result = resolve(&server, js_only)
+        .await
+        .expect("a processor runs on the JVM whatever the project compiles for");
+
+    assert_eq!(
+        artifact(&result, "plain").targets,
+        vec!["jvm"],
+        "counting targets rather than naming them records the processor as the project's own \
+         target, which is not where it runs"
     );
 }

@@ -103,6 +103,18 @@ impl QueueEntry {
         format!("{}:{}:{}", self.group, self.artifact, self.version)
     }
 
+    /// The coordinate whose declaration this entry answers, across however
+    /// many redirects led to it.
+    ///
+    /// A chain's intermediate coordinate is not what the manifest or a POM
+    /// named, so recording it would leave a freshness check unable to
+    /// recognise the declaration it came from.
+    pub fn declared_at(&self) -> String {
+        self.selection
+            .as_ref()
+            .map_or_else(|| self.coord_key(), |selection| selection.from.clone())
+    }
+
     /// The same request, at the version resolution settled on.
     pub fn at_version(self, version: String) -> Self {
         Self { version, ..self }

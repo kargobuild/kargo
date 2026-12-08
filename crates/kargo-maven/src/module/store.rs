@@ -41,6 +41,10 @@ pub async fn resolve(
     if let Some(module) = cached(cache, group, artifact, version) {
         return Some(module);
     }
+    if let Some(part) = repository::escapes_layout(group, artifact, version) {
+        tracing::warn!("not requesting {group}:{artifact}:{version}: `{part}` addresses a path of its own");
+        return None;
+    }
 
     for repo in repos {
         let url = repo.file_url(group, artifact, version, &filename(artifact, version));

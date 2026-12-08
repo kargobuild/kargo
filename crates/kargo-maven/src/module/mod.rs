@@ -186,14 +186,40 @@ impl Variant {
 ///
 /// # Errors
 ///
-/// `KargoError::MavenMetadata` if the JSON is malformed or is not Gradle
-/// Module Metadata. Unrecognised fields are ignored, so a newer format
-/// version still reads.
+/// `KargoError::MavenMetadata` if the JSON is malformed, is not Gradle Module
+/// Metadata, or redirects a variant to a coordinate that addresses a path of
+/// its own. Unrecognised fields are ignored, so a newer format version still
+/// reads.
 pub fn parse(json: &str) -> miette::Result<Module> {
-    serde_json::from_str(json).map_err(|e| {
-        kargo_util::errors::KargoError::MavenMetadata {
-            message: format!("failed to parse Gradle Module Metadata: {e}"),
+    let module: Module = serde_json::from_str(json).map_err(|e| kargo_util::errors::KargoError::MavenMetadata {
+        message: format!("failed to parse Gradle Module Metadata: {e}"),
+    })?;
+    addressable_redirects(&module)?;
+    Ok(module)
+}
+
+// A redirect is the coordinate a later request and cache write are built from,
+// so one that addresses a path of its own makes the whole file unusable --
+// which is the POM fallback, the same answer a file that does not parse gets.
+fn addressable_redirects(module: &Module) -> miette::Result<()> {
+    for at in module
+        .variants
+        .iter()
+        .filter_map(|variant| variant.available_at.as_ref())
+    {
+        if let Some(part) = crate::repository::escapes_layout(&at.group, &at.module, &at.version) {
+            return Err(kargo_util::errors::KargoError::MavenMetadata {
+                message: format!(
+                    "{}: the redirect to {}:{}:{} addresses a path outside the repository \
+                     layout at `{part}`",
+                    module.coordinate(),
+                    at.group,
+                    at.module,
+                    at.version
+                ),
+            }
+            .into());
         }
-        .into()
-    })
+    }
+    Ok(())
 }

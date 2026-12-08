@@ -2,42 +2,33 @@
 //! arriving whole.
 
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::repository;
 
 /// Whether a coordinate from a POM or a `.module` file stays inside the store.
 ///
-/// Every segment has to be one ordinary name, split as `coordinate_dir` splits
-/// it rather than read as written: a group's dots become separators, so
-/// `.evil` is `["", "evil"]` and joining that reaches the filesystem root. A
-/// colon is refused along with them so the answer does not depend on the host
-/// -- `C:lib` is an ordinary name on Linux, and on Windows it is
-/// drive-relative, which `Path::join` resolves by discarding the store root.
+/// The same question [`repository::escapes_layout`] asks of a request, with
+/// the filename the response is landing under.
 ///
 /// # Errors
 ///
 /// `KargoError::Fs`, naming the segment that would have escaped.
 pub(super) fn contained(group: &str, artifact: &str, version: &str, filename: &str) -> miette::Result<()> {
-    for segment in group.split('.').chain([artifact, version, filename]) {
-        if !is_one_plain_name(segment) {
-            return Err(kargo_util::errors::KargoError::Fs {
-                message: format!(
-                    "refusing to cache {group}:{artifact}:{version}: `{segment}` would place the \
-                     file outside the store"
-                ),
-            }
-            .into());
-        }
-    }
-    Ok(())
-}
+    let escaping = repository::escapes_layout(group, artifact, version)
+        .or_else(|| (!repository::is_one_plain_name(filename)).then_some(filename));
 
-fn is_one_plain_name(segment: &str) -> bool {
-    if segment.contains(['/', '\\', ':']) {
-        return false;
+    match escaping {
+        None => Ok(()),
+        Some(segment) => Err(kargo_util::errors::KargoError::Fs {
+            message: format!(
+                "refusing to cache {group}:{artifact}:{version}: `{segment}` would place the \
+                 file outside the store"
+            ),
+        }
+        .into()),
     }
-    let mut components = Path::new(segment).components();
-    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
 // The rename is the point: a reader of a machine-wide store sees either the

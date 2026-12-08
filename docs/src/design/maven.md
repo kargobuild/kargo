@@ -83,8 +83,9 @@ in its POM — which nothing in the Gradle toolchain produces — is not consult
 Where Kargo looks for it is the repository that served the POM. The file
 decides which artifact the coordinate resolves to, and that is not a question
 another repository in your list gets to answer, however the marker got there. A
-file that does not parse is neither cached nor acted on: the coordinate falls
-back to its POM.
+file that does not parse, or that points a variant at a coordinate addressing a
+path of its own, is neither cached nor acted on: the coordinate falls back to
+its POM.
 
 > **Status:** 🟡 Variant selection picks the artifact; a variant's own
 > dependency list is not read yet, so transitive dependencies — and the
