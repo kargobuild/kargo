@@ -28,6 +28,7 @@ fn locked(group: &str, name: &str) -> kargo_core::lockfile::LockedPackage {
         targets: vec![],
         packaging: None,
         dependencies: vec![],
+        selection: None,
     }
 }
 

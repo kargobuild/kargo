@@ -18,6 +18,39 @@ pub fn filename(artifact: &str, version: &str, classifier: Option<&str>, extensi
     }
 }
 
+/// The first part of a coordinate that addresses something outside the Maven
+/// layout, if there is one.
+///
+/// A group's dots become path separators, so a part carrying a separator, a
+/// `.`, a `..`, a path prefix or a colon addresses a path of its own: above a
+/// repository's base URL, or above the cache store. A URL is resolved before
+/// the request leaves, with that repository's credentials on it, so a
+/// coordinate from a POM or a `.module` file is checked before a request is
+/// built as well as before a response is stored.
+pub fn escapes_layout<'a>(group: &'a str, artifact: &'a str, version: &'a str) -> Option<&'a str> {
+    group
+        .split('.')
+        .chain([artifact, version])
+        .find(|part| !is_one_plain_name(part))
+}
+
+/// Whether `name` is one ordinary path component and nothing else.
+///
+/// A colon is refused with the separators so the answer does not depend on the
+/// host: `C:lib` is an ordinary name on Linux, and on Windows it is
+/// drive-relative, which `Path::join` resolves by discarding the root it was
+/// joined onto. A percent is refused because the URL parser reads `%2e%2e` and
+/// `.%2e` as dot segments and removes them, so they leave the base path as
+/// surely as `..` does -- and nothing in a Maven coordinate is written
+/// percent-encoded.
+pub fn is_one_plain_name(name: &str) -> bool {
+    if name.contains(['/', '\\', ':', '%']) {
+        return false;
+    }
+    let mut components = std::path::Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_))) && components.next().is_none()
+}
+
 /// A configured Maven repository with optional credentials.
 #[derive(Debug, Clone)]
 pub struct Repository {

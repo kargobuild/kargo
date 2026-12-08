@@ -14,6 +14,9 @@ use quick_xml::Reader;
 
 use super::{Dependency, Exclusion, License, ParentRef, Pom};
 
+// The publisher's own promise that a `.module` file sits beside this POM.
+const GRADLE_METADATA_MARKER: &str = "published-with-gradle-metadata";
+
 /// Parse a POM XML string into a [`Pom`].
 ///
 /// # Errors
@@ -41,6 +44,7 @@ pub fn parse(xml: &str) -> miette::Result<Pom> {
         }
     }
 
+    parse.pom.gradle_metadata = xml.contains(GRADLE_METADATA_MARKER);
     Ok(parse.pom)
 }
 

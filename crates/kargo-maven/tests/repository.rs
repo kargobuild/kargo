@@ -99,3 +99,31 @@ fn a_filename_carries_the_classifier_before_the_extension() {
         "appcompat-1.7.0.aar"
     );
 }
+
+#[test]
+fn a_coordinate_that_addresses_a_path_of_its_own_is_named() {
+    for (group, artifact, version) in [
+        ("..", "lib", "1.0.0"),
+        (".evil", "lib", "1.0.0"),
+        ("com.example", "a/b", "1.0.0"),
+        ("com.example", "lib", "../../../escaped"),
+        ("com.example", "C:lib", "1.0.0"),
+        ("com.example", "%2e%2e", "1.0.0"),
+        ("com.example", "lib", "%2E%2E"),
+        ("com.example", ".%2e", "1.0.0"),
+    ] {
+        assert!(
+            repository::escapes_layout(group, artifact, version).is_some(),
+            "a URL is resolved before the request leaves, so {group}:{artifact}:{version} must \
+             not be able to address a path above the base URL"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_coordinate_addresses_its_own_path() {
+    assert_eq!(
+        repository::escapes_layout("org.jetbrains.kotlinx", "kotlinx-coroutines-core", "1.8.0"),
+        None
+    );
+}

@@ -1,6 +1,7 @@
 //! `Kargo.lock`: the resolved package list, its ordering, and the staleness check against a
 //! manifest.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -58,10 +59,32 @@ pub struct LockedPackage {
     /// What it publishes. Omitted for a jar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packaging: Option<String>,
+    /// What variant selection decided, where it is what named this
+    /// coordinate.
+    ///
+    /// Absent for everything a POM named by itself, which is almost
+    /// everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
     /// What this package pulled in, recorded so the graph can be rebuilt
     /// from the lockfile without reaching a repository.
     #[serde(default)]
     pub dependencies: Vec<LockedDependencyRef>,
+}
+
+/// How a multiplatform dependency became this coordinate.
+///
+/// A multiplatform library publishes a variant per platform pointing at a
+/// per-platform artifact. Neither half of that is re-derivable from a POM: the
+/// coordinate a declaration resolved to, so a freshness check can still
+/// recognise what the manifest asked for, and the variant each target took.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Selection {
+    /// The `group:artifact:version` whose declaration this coordinate answers.
+    pub from: String,
+    /// The variant each target chose, by target name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variants: BTreeMap<String, String>,
 }
 
 /// A reference to a transitive dependency within the lockfile.
@@ -81,10 +104,21 @@ impl LockedPackage {
         self.scope.as_deref() == Some(TOOL_SCOPE)
     }
 
+    /// `group:artifact:version`, the coordinate this entry locks.
+    pub fn coordinate(&self) -> String {
+        format!("{}:{}:{}", self.group, self.name, self.version)
+    }
+
     /// What the package publishes. Absent in the file means
     /// [`JAR_PACKAGING`](crate::dependency::JAR_PACKAGING)
     pub fn packaging(&self) -> &str {
         self.packaging.as_deref().unwrap_or(crate::dependency::JAR_PACKAGING)
+    }
+
+    /// Whether this package is one `target` needs. An empty list is every
+    /// target, which is what almost every package records.
+    pub fn serves(&self, target: &str) -> bool {
+        self.targets.is_empty() || self.targets.iter().any(|name| name == target)
     }
 }
 
@@ -168,6 +202,7 @@ impl Lockfile {
                 scope: p.scope,
                 targets: p.targets,
                 packaging: p.packaging,
+                selection: p.selection,
                 dependencies: p
                     .dependencies
                     .into_iter()
@@ -189,16 +224,61 @@ impl Lockfile {
     ///
     /// `declared` is a list of `(group, artifact, version)` from the manifest.
     pub fn is_up_to_date(&self, declared: &[(String, String, String)]) -> bool {
-        for (group, artifact, version) in declared {
-            let found = self
-                .package
-                .iter()
-                .any(|p| &p.group == group && &p.name == artifact && &p.version == version);
-            if !found {
-                return false;
+        declared.iter().all(|coordinate| self.answers(coordinate))
+    }
+
+    /// Whether anything in the file answers a declared coordinate, as itself
+    /// or as the artifact variant selection resolved it to.
+    ///
+    /// The second case is not a nicety: a multiplatform declaration resolves
+    /// to a per-platform coordinate, so looking only for the declared one
+    /// finds nothing and every build resolves the graph again.
+    fn answers(&self, (group, artifact, version): &(String, String, String)) -> bool {
+        let coordinate = format!("{group}:{artifact}:{version}");
+        self.package
+            .iter()
+            .any(|p| p.coordinate() == coordinate || p.selection.as_ref().is_some_and(|s| s.from == coordinate))
+    }
+
+    /// Whether each declaration's placements cover the targets it resolves
+    /// for, as `declared` pairs its `group:artifact:version` with them.
+    ///
+    /// Adding a target changes what resolution produces, because a
+    /// multiplatform dependency selects one artifact per platform. A file
+    /// resolved before the target was declared records no variant for it, and
+    /// the coordinates it would have selected are simply absent -- so the lock
+    /// is stale however well its declared versions still match.
+    ///
+    /// Per declaration, and not per package: a package records a variant for
+    /// the targets that reached it through variant selection, and carries the
+    /// targets that reached it through another dependency's POM alongside
+    /// them. Which of the two a target took is not re-derivable from the file,
+    /// so asking a package to show a variant for every target it serves calls
+    /// a current lockfile stale and re-resolves the graph on every build.
+    pub fn covers_declarations(&self, declared: &[(String, Vec<String>)]) -> bool {
+        declared
+            .iter()
+            .all(|(coordinate, targets)| self.covers_declaration(coordinate, targets))
+    }
+
+    fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
+        let mut covered: BTreeSet<&str> = BTreeSet::new();
+        for pkg in self.dependencies() {
+            if let Some(selection) = pkg.selection.as_ref().filter(|s| s.from == coordinate) {
+                covered.extend(selection.variants.keys().map(String::as_str));
+                continue;
             }
+            if pkg.coordinate() != coordinate {
+                continue;
+            }
+            // Narrowed to none of them means every one of them, so there is
+            // nothing a platform artifact was needed for.
+            if pkg.targets.is_empty() {
+                return true;
+            }
+            covered.extend(pkg.targets.iter().map(String::as_str));
         }
-        true
+        targets.iter().all(|target| covered.contains(target.as_str()))
     }
 
     /// Look up a locked version for a given `group:artifact`.
@@ -240,6 +320,8 @@ pub struct ResolvedPackageInfo {
     pub targets: Vec<String>,
     /// What it publishes.
     pub packaging: Option<String>,
+    /// What variant selection decided, where it named the coordinate.
+    pub selection: Option<Selection>,
     /// Dependencies as `(group, artifact, version)` tuples.
     pub dependencies: Vec<(String, String, String)>,
 }

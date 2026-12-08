@@ -129,6 +129,8 @@ mod tests {
             source: String::new(),
             checksum: None,
             dependencies: vec![],
+            targets: vec![],
+            selection: None,
         });
         store_a_jar(&own);
 
@@ -157,6 +159,8 @@ mod tests {
             source: String::new(),
             checksum: None,
             dependencies: vec![],
+            targets: vec![],
+            selection: None,
         });
         own.put_jar(
             crate::ops_test::JUNIT_PLATFORM_GROUP,

@@ -1,6 +1,6 @@
 //! Lockfile generation, ordering, staleness and the TOML round trip.
 
-use kargo_core::lockfile::{LockedDependencyRef, LockedPackage, Lockfile, ResolvedPackageInfo};
+use kargo_core::lockfile::{LockedDependencyRef, LockedPackage, Lockfile, ResolvedPackageInfo, Selection};
 
 #[test]
 fn round_trip_serialize_deserialize() {
@@ -19,6 +19,7 @@ fn round_trip_serialize_deserialize() {
                 group: "org.jetbrains".to_string(),
                 version: "24.0.0".to_string(),
             }],
+            selection: None,
         }],
     };
 
@@ -58,6 +59,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         },
         ResolvedPackageInfo {
             group: "org.a".to_string(),
@@ -69,6 +71,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![("org.z".into(), "z-lib".into(), "1.0".into())],
+            selection: None,
         },
     ];
 
@@ -94,6 +97,7 @@ fn generate_round_trips_through_toml() {
         targets: vec!["jvm".to_string()],
         packaging: None,
         dependencies: vec![],
+        selection: None,
     }]);
 
     let toml_str = lf.to_string_pretty().unwrap();
@@ -115,6 +119,7 @@ fn is_up_to_date_check() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }],
     };
 
@@ -135,6 +140,7 @@ fn locked_version_lookup() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }],
     };
 
@@ -159,6 +165,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }],
     };
 
@@ -253,6 +260,7 @@ fn serializing_round_trips_through_a_string() {
             targets: vec!["jvm".into()],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }],
     };
 
@@ -288,6 +296,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                selection: None,
             },
             LockedPackage {
                 name: "b".into(),
@@ -299,6 +308,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                selection: None,
             },
         ],
     };
@@ -319,6 +329,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
         targets: vec![],
         packaging: None,
         dependencies: vec![],
+        selection: None,
     }
 }
 
@@ -411,4 +422,234 @@ fn a_lockfile_without_the_field_still_parses() {
     let parsed: Lockfile = toml::from_str(text).expect("an older lockfile is still a lockfile");
 
     assert_eq!(parsed.package[0].packaging(), "jar");
+}
+
+fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
+    Lockfile::generate(vec![ResolvedPackageInfo {
+        group: "org.jetbrains.kotlinx".to_string(),
+        artifact: "kotlinx-coroutines-core-jvm".to_string(),
+        version: "1.11.0".to_string(),
+        scope: Some("compile".to_string()),
+        source: None,
+        checksum: None,
+        targets: targets.iter().map(|t| (*t).to_string()).collect(),
+        packaging: None,
+        selection: (!variants.is_empty()).then(|| Selection {
+            from: "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string(),
+            variants: variants
+                .iter()
+                .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
+                .collect(),
+        }),
+        dependencies: vec![],
+    }])
+}
+
+#[test]
+fn a_selected_variant_survives_the_toml_round_trip() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+
+    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let read: Lockfile = toml::from_str(&text).expect("and reads back");
+
+    assert_eq!(
+        read.package[0]
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
+        Some("jvmApiElements-published"),
+        "the variant is the only record of why this coordinate and not the one the POM named"
+    );
+    assert_eq!(read.package[0].targets, vec!["jvm"]);
+}
+
+#[test]
+fn a_package_with_no_variant_selection_writes_no_table() {
+    let lockfile = multiplatform(&[], &[]);
+
+    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+
+    assert!(
+        !text.contains("selection"),
+        "almost nothing has a variant to record, and writing an empty table for each would          churn every lockfile in the ecosystem: {text}"
+    );
+}
+
+#[test]
+fn a_lockfile_written_before_variants_existed_still_reads() {
+    let text = "[[package]]
+name = \"guava\"
+group = \"com.google.guava\"
+version = \"33.0.0-jre\"
+";
+
+    let read: Lockfile = toml::from_str(text).expect("the field is optional");
+
+    assert!(read.package[0].selection.is_none());
+}
+
+#[test]
+fn a_declaration_variant_selection_placed_elsewhere_is_still_up_to_date() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+    let declared = [(
+        "org.jetbrains.kotlinx".to_string(),
+        "kotlinx-coroutines-core".to_string(),
+        "1.11.0".to_string(),
+    )];
+
+    assert!(
+        lockfile.is_up_to_date(&declared),
+        "the manifest names the root coordinate and the lockfile records the platform artifact;          looking only for the declared one makes every build resolve the graph again"
+    );
+}
+
+#[test]
+fn a_declaration_at_another_version_than_the_selection_is_not_up_to_date() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
+    let declared = [(
+        "org.jetbrains.kotlinx".to_string(),
+        "kotlinx-coroutines-core".to_string(),
+        "1.12.0".to_string(),
+    )];
+
+    assert!(
+        !lockfile.is_up_to_date(&declared),
+        "the selection records which version was declared when it was made, so a bump still          invalidates the lock"
+    );
+}
+
+#[test]
+fn a_target_with_no_recorded_selection_makes_the_lockfile_stale() {
+    let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &[]);
+    let declared = DECLARED.to_string();
+
+    assert!(
+        lockfile.covers_declarations(&[(declared.clone(), vec!["jvm".to_string()])]),
+        "the selection records what the JVM took, so the JVM is covered"
+    );
+    assert!(
+        !lockfile.covers_declarations(&[(declared, vec!["jvm".to_string(), "ios-arm64".to_string()])]),
+        "a target added since the lockfile was written never had its per-platform artifact          resolved, so matching versions are not enough to call the lock current"
+    );
+}
+
+#[test]
+fn a_lockfile_with_no_selections_covers_every_target() {
+    let lockfile = Lockfile {
+        package: vec![LockedPackage {
+            name: "guava".into(),
+            group: "com.google.guava".into(),
+            version: "33.0.0-jre".into(),
+            checksum: None,
+            source: None,
+            scope: None,
+            targets: vec![],
+            packaging: None,
+            selection: None,
+            dependencies: vec![],
+        }],
+    };
+    let declared = "com.google.guava:guava:33.0.0-jre".to_string();
+
+    assert!(lockfile.covers_declarations(&[(declared, vec!["jvm".to_string(), "ios-arm64".to_string()])]));
+}
+
+const DECLARED: &str = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0";
+
+fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackageInfo {
+    ResolvedPackageInfo {
+        group: "org.jetbrains.kotlinx".to_string(),
+        artifact: artifact.to_string(),
+        version: "1.11.0".to_string(),
+        scope: Some("compile".to_string()),
+        source: None,
+        checksum: None,
+        targets: targets.iter().map(|t| (*t).to_string()).collect(),
+        packaging: None,
+        selection: (!variants.is_empty()).then(|| Selection {
+            from: DECLARED.to_string(),
+            variants: variants
+                .iter()
+                .map(|t| ((*t).to_string(), "apiElements".to_string()))
+                .collect(),
+        }),
+        dependencies: vec![],
+    }
+}
+
+fn declaring(targets: &[&str]) -> [(String, Vec<String>); 1] {
+    [(DECLARED.to_string(), targets.iter().map(|t| (*t).to_string()).collect())]
+}
+
+#[test]
+fn a_declaration_split_across_platforms_is_covered_by_the_halves_together() {
+    let lockfile = Lockfile::generate(vec![
+        placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
+        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+    ]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
+        "one package holds the JVM jar and the other the iOS klib, and between them every \
+         target the declaration resolves for has an artifact"
+    );
+}
+
+#[test]
+fn a_target_added_to_a_split_declaration_makes_the_lockfile_stale() {
+    let lockfile = Lockfile::generate(vec![
+        placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
+        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+    ]);
+
+    assert!(
+        !lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64", "ios-x64"])),
+        "neither package serves the new target, so asking each on its own finds nothing \
+         missing while the artifact the target needs was never resolved"
+    );
+}
+
+#[test]
+fn a_declaration_resolved_where_it_was_asked_for_covers_every_target() {
+    let lockfile = Lockfile::generate(vec![placed("kotlinx-coroutines-core", &[], &[])]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
+        "a dependency that publishes its own files is every target's, and demanding a variant \
+         per target here would re-resolve on every build"
+    );
+}
+
+#[test]
+fn a_declaration_half_in_place_and_half_redirected_is_covered_by_both() {
+    let lockfile = Lockfile::generate(vec![
+        placed("kotlinx-coroutines-core", &["jvm"], &[]),
+        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+    ]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
+        "the JVM took the coordinate it was asked for, which records no selection, so reading \
+         only the redirects would call a current lockfile stale"
+    );
+}
+
+/// The JVM artifact of a declaration resolved for the JVM alone, reached for
+/// another target by a dependency whose POM names it outright: that path chose
+/// no variant and the file records none for it.
+#[test]
+fn a_target_that_reached_a_package_through_a_pom_needs_no_variant_there() {
+    let lockfile = Lockfile::generate(vec![placed(
+        "kotlinx-coroutines-core-jvm",
+        &["jvm", "android"],
+        &["jvm"],
+    )]);
+
+    assert!(
+        lockfile.covers_declarations(&declaring(&["jvm"])),
+        "the declaration resolved for the JVM and the JVM artifact it placed answers for it; \
+         asking that package to show a variant for every target it serves called a current \
+         lockfile stale and re-resolved the graph on every build"
+    );
 }

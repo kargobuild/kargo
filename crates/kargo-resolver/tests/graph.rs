@@ -10,6 +10,8 @@ fn make_node(group: &str, artifact: &str, version: &str) -> ResolvedNode {
         version: version.to_string(),
         scope: "compile".to_string(),
         packaging: JAR_PACKAGING.to_string(),
+        targets: vec![],
+        selection: None,
     }
 }
 
@@ -109,6 +111,8 @@ fn tree_groups_by_scope() {
         version: "2.0".into(),
         scope: "test".into(),
         packaging: JAR_PACKAGING.to_string(),
+        targets: vec![],
+        selection: None,
     });
 
     g.add_edge(

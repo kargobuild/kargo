@@ -55,6 +55,13 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
         return true;
     }
 
+    // Matching versions are not enough once targets are in play: a target
+    // added since the lockfile was written has no variant recorded for it, and
+    // the per-platform artifacts it needs were never resolved.
+    if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
+        return true;
+    }
+
     // An accurate lockfile is still not enough: the build compiles against
     // the JARs themselves, so one missing from the cache means resolving
     // again to fetch it.
@@ -183,6 +190,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }
     }
 

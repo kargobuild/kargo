@@ -133,6 +133,36 @@ pub enum KargoError {
         name: String,
     },
 
+    /// A dependency publishes Gradle Module Metadata, but none of its
+    /// variants is one the target being built can consume.
+    #[error("{coordinate} publishes no variant for target {target}")]
+    #[diagnostic(
+        code(kargo::no_variant),
+        help("It publishes: {available}. Drop the dependency for this target, or depend on the platform artifact by its own coordinate")
+    )]
+    NoVariant {
+        /// `group:artifact:version` of the dependency.
+        coordinate: String,
+        /// The target that could not consume it.
+        target: String,
+        /// Every variant the module publishes, comma-separated.
+        available: String,
+    },
+
+    /// Gradle Module Metadata pointed from one coordinate to another far
+    /// enough to be a cycle rather than a publication.
+    #[error("{coordinate} is {limit} variant redirects from the dependency that asked for it")]
+    #[diagnostic(
+        code(kargo::variant_redirects),
+        help("The module metadata points in a circle or a chain this long, which no publication does. Depend on the platform artifact by its own coordinate")
+    )]
+    VariantRedirects {
+        /// `group:artifact:version` the chain reached.
+        coordinate: String,
+        /// How many hops are allowed before the chain is refused.
+        limit: usize,
+    },
+
     /// A Maven repository returned something unparseable.
     #[error("Maven metadata error: {message}")]
     #[diagnostic(

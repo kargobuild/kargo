@@ -74,13 +74,21 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     let sp = spinner("Resolving dependencies...");
     let client = download::build_client()?;
 
-    // `lockfile: None` on purpose: `kargo lock` exists to rebuild the file,
-    // so taking its own fast-path would make it a no-op.
+    // `kargo lock` fetches nothing, so it learns nothing new about where a jar
+    // came from; what the previous lockfile recorded is carried forward and
+    // anything else is left unsaid rather than guessed at.
+    let existing = crate::load_lockfile(project_root);
+
+    // `pin_versions: false` on purpose: `kargo lock` exists to settle the
+    // versions again, so taking its own pin fast-path would make it a no-op.
+    // It still reads the file for the variant placements it recorded, which a
+    // rebuild has no business changing on metadata it could not reach.
     let result = resolver::resolve(&resolver::Request {
         manifest: &manifest,
         repos: &repos,
         cache: &cache,
-        lockfile: None,
+        lockfile: existing.as_ref(),
+        pin_versions: false,
         client: &client,
     })
     .await?;
@@ -92,10 +100,6 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
 
     let checksums = cached_checksums(&result, &cache);
 
-    // `kargo lock` fetches nothing, so it learns nothing new about where a jar
-    // came from; what the previous lockfile recorded is carried forward and
-    // anything else is left unsaid rather than guessed at.
-    let existing = crate::load_lockfile(project_root);
     let sources = crate::ops_fetch::previous_sources(existing.as_ref());
     let mut lock_packages = resolution_to_lockfile_packages(&result, &checksums, &sources);
 

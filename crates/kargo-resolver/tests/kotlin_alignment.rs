@@ -123,6 +123,7 @@ async fn resolve(server: &MockServer, dependencies: &str, lockfile: Option<&Lock
         repos: &repos,
         cache: &cache,
         lockfile,
+        pin_versions: true,
         client: &client,
     })
     .await
@@ -279,5 +280,6 @@ fn locked(group: &str, artifact: &str, version: &str) -> LockedPackage {
         targets: Vec::new(),
         packaging: None,
         dependencies: Vec::new(),
+        selection: None,
     }
 }

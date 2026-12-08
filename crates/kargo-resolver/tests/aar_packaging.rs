@@ -79,6 +79,7 @@ async fn resolved_from(server: &MockServer, dependency: &str) -> Vec<ResolvedArt
         repos: &repos,
         cache: &cache,
         lockfile: None,
+        pin_versions: true,
         client: &client,
     })
     .await

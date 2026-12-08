@@ -81,6 +81,7 @@ crates/kargo-ops/src/ops_toolchain.rs android_request
 crates/kargo-ops/src/ops_update.rs candidates
 crates/kargo-ops/src/ops_watch.rs next_change
 crates/kargo-resolver/src/resolver/mod.rs propagate_scope
+crates/kargo-resolver/src/resolver/reuse.rs compute_stale_keys
 crates/kargo-toolchain/src/install.rs flatten_single_child
 crates/kargo-toolchain/src/sdk/android/install.rs sdkmanager_path
 crates/kargo-toolchain/src/sdk/android/mod.rs inventory
