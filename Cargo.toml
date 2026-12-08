@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
@@ -125,15 +125,15 @@ rhai = "1"
 tree-sitter = "0.27"
 
 # Internal crates
-kargo-core = { package = "kargo-build-core", path = "crates/kargo-core", version = "0.8.0" }
-kargo-util = { package = "kargo-build-util", path = "crates/kargo-util", version = "0.8.0" }
-kargo-ops = { package = "kargo-build-ops", path = "crates/kargo-ops", version = "0.8.0" }
-kargo-resolver = { package = "kargo-build-resolver", path = "crates/kargo-resolver", version = "0.8.0" }
-kargo-maven = { package = "kargo-build-maven", path = "crates/kargo-maven", version = "0.8.0" }
-kargo-compiler = { package = "kargo-build-compiler", path = "crates/kargo-compiler", version = "0.8.0" }
-kargo-plugin = { package = "kargo-build-plugin", path = "crates/kargo-plugin", version = "0.8.0" }
-kargo-lint = { package = "kargo-build-lint", path = "crates/kargo-lint", version = "0.8.0" }
-kargo-toolchain = { package = "kargo-build-toolchain", path = "crates/kargo-toolchain", version = "0.8.0" }
+kargo-core = { package = "kargo-build-core", path = "crates/kargo-core", version = "0.9.0" }
+kargo-util = { package = "kargo-build-util", path = "crates/kargo-util", version = "0.9.0" }
+kargo-ops = { package = "kargo-build-ops", path = "crates/kargo-ops", version = "0.9.0" }
+kargo-resolver = { package = "kargo-build-resolver", path = "crates/kargo-resolver", version = "0.9.0" }
+kargo-maven = { package = "kargo-build-maven", path = "crates/kargo-maven", version = "0.9.0" }
+kargo-compiler = { package = "kargo-build-compiler", path = "crates/kargo-compiler", version = "0.9.0" }
+kargo-plugin = { package = "kargo-build-plugin", path = "crates/kargo-plugin", version = "0.9.0" }
+kargo-lint = { package = "kargo-build-lint", path = "crates/kargo-lint", version = "0.9.0" }
+kargo-toolchain = { package = "kargo-build-toolchain", path = "crates/kargo-toolchain", version = "0.9.0" }
 
 # Test dependencies
 assert_cmd = "2"

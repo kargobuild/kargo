@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-compiler"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "kargo-build-core",
  "kargo-build-maven",
@@ -1233,7 +1233,7 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "kargo-build-util",
  "miette",
@@ -1247,11 +1247,11 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-lint"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "kargo-build-maven"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "indicatif",
  "kargo-build-core",
@@ -1275,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-ops"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "indicatif",
@@ -1302,11 +1302,11 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-plugin"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "kargo-build-resolver"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "kargo-build-core",
  "kargo-build-maven",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-toolchain"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "console 0.16.8",
  "dialoguer",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "kargo-build-util"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "console 0.16.8",
  "indicatif",
