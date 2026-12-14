@@ -1,9 +1,9 @@
 //! Artifact checksum verification (SHA-1, SHA-256, MD5).
 
-use md5::Md5;
+use md5::{Digest as _, Md5};
 use reqwest::Client;
 use sha1::Sha1;
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 
 use crate::download;
 use crate::repository::Repository;
@@ -63,19 +63,19 @@ fn extract_hash(content: &str) -> String {
 fn hex_sha256(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
-    format!("{:x}", hasher.finalize())
+    kargo_util::hash::hex(&hasher.finalize())
 }
 
 fn hex_sha1(data: &[u8]) -> String {
     let mut hasher = Sha1::new();
     hasher.update(data);
-    format!("{:x}", hasher.finalize())
+    kargo_util::hash::hex(&hasher.finalize())
 }
 
 fn hex_md5(data: &[u8]) -> String {
     let mut hasher = Md5::new();
     hasher.update(data);
-    format!("{:x}", hasher.finalize())
+    kargo_util::hash::hex(&hasher.finalize())
 }
 
 #[cfg(test)]

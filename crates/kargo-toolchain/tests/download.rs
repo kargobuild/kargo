@@ -77,8 +77,8 @@ fn the_checksum_url_follows_the_mirror_too() {
 /// `sha256` of the bytes written below, computed by the same crate the
 /// implementation uses — so this asserts agreement, not a transcribed constant.
 fn digest_of(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(bytes))
+    use sha2::{Digest as _, Sha256};
+    kargo_util::hash::hex(&Sha256::digest(bytes))
 }
 
 #[test]

@@ -147,7 +147,7 @@ pub fn verify_checksum(file: &Path, expected: &str) -> miette::Result<()> {
         }
         hasher.update(&buf[..n]);
     }
-    let actual = format!("{:x}", hasher.finalize());
+    let actual = kargo_util::hash::hex(&hasher.finalize());
     if actual != expected {
         return Err(kargo_util::errors::KargoError::Toolchain {
             message: format!(

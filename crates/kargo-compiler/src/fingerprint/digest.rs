@@ -39,7 +39,7 @@ pub(super) fn tree(dir: &Path) -> String {
         hasher.update(file.as_bytes());
         hasher.update(b"\n");
     }
-    format!("{:x}", hasher.finalize())
+    kargo_util::hash::hex(&hasher.finalize())
 }
 
 fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {

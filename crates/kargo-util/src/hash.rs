@@ -22,7 +22,7 @@ pub fn sha256_file(path: &Path) -> miette::Result<String> {
         }
         hasher.update(&buffer[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex(&hasher.finalize()))
 }
 
 /// Compute the SHA-256 hash of a file using streaming (BufReader), returning
@@ -59,19 +59,22 @@ pub fn sha256_file_digest(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
     Ok(hasher.finalize().into())
 }
 
-fn hex(digest: &[u8; 32]) -> String {
+/// Render digest bytes as a lowercase hex string.
+pub fn hex(digest: &[u8]) -> String {
     use std::fmt::Write;
-    digest.iter().fold(String::with_capacity(64), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    digest
+        .iter()
+        .fold(String::with_capacity(digest.len() * 2), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 /// Compute the SHA-256 hash of a byte slice, returning a lowercase hex string.
 pub fn sha256_bytes(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
-    format!("{:x}", hasher.finalize())
+    hex(&hasher.finalize())
 }
 
 /// Look up one file's expected hash in the contents of a `sha256sum` output

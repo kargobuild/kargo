@@ -66,7 +66,7 @@ pub fn compute_over(unit: &CompilationUnit, sources: &[PathBuf], kotlin_version:
 
     let result = hasher.finalize();
     Fingerprint {
-        hash: format!("{result:x}"),
+        hash: kargo_util::hash::hex(&result),
     }
 }
 
@@ -86,7 +86,7 @@ pub fn settings_hash(unit: &CompilationUnit, kotlin_version: &str) -> String {
     let mut hasher = Sha256::new();
     hash_settings(&mut hasher, unit, kotlin_version);
     hash_processor_jars(&mut hasher, unit);
-    format!("{:x}", hasher.finalize())
+    kargo_util::hash::hex(&hasher.finalize())
 }
 
 /// Hash of the resource files that go into a jar beside the classes.
@@ -112,7 +112,7 @@ pub fn resources_hash(roots: &[PathBuf]) -> String {
         hasher.update(digest.as_bytes());
         hasher.update(b"\n");
     }
-    format!("{:x}", hasher.finalize())
+    kargo_util::hash::hex(&hasher.finalize())
 }
 
 fn hash_settings(hasher: &mut Sha256, unit: &CompilationUnit, kotlin_version: &str) {
