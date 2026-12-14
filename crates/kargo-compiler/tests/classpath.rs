@@ -52,6 +52,7 @@ fn assemble_separates_the_two_processor_scopes() {
     }
 
     let lockfile = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
         package: vec![
             locked("com.example", "lib", "compile"),
             locked("com.example", "junit-ish", "test"),
@@ -98,6 +99,7 @@ fn assemble_keeps_a_tool_jar_off_every_classpath() {
     cached_jar(root, "org.junit.platform", "junit-platform-console-standalone", "1.0.0");
 
     let lockfile = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
         package: vec![
             locked("com.example", "lib", "compile"),
             locked(
@@ -148,6 +150,7 @@ fn a_package_recorded_for_other_targets_is_not_on_this_one_s_classpath() {
         pkg
     };
     let lockfile = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
         package: vec![
             for_target("lib-jvm", "jvm"),
             for_target("lib-ios", "ios-arm64"),
@@ -185,6 +188,7 @@ fn a_processor_recorded_for_the_jvm_is_on_an_android_build_s_processor_classpath
         pkg
     };
     let lockfile = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
         package: vec![on_the_jvm("ksp-processor"), on_the_jvm("processor-dep")],
     };
 

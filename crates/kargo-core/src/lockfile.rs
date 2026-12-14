@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 /// Deterministic lockfile recording exact resolved dependency versions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Lockfile {
+    /// The project targets this resolution covered. Empty in a file written
+    /// before the field existed, which is why it reads as "not recorded"
+    /// rather than "none".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
     /// Every resolved package, in a stable order so the file does not churn
     /// between runs that resolved the same thing.
     #[serde(default)]
@@ -187,10 +192,11 @@ impl Lockfile {
         Ok(())
     }
 
-    /// Build a lockfile from a list of resolved package descriptors.
+    /// Build a lockfile from a list of resolved package descriptors, for the
+    /// project targets the resolution that produced them covered.
     ///
     /// Accepts `ResolvedPackageInfo` so kargo-core stays independent of kargo-resolver.
-    pub fn generate(packages: Vec<ResolvedPackageInfo>) -> Self {
+    pub fn generate(packages: Vec<ResolvedPackageInfo>, targets: Vec<String>) -> Self {
         let mut pkgs: Vec<LockedPackage> = packages
             .into_iter()
             .map(|p| LockedPackage {
@@ -217,7 +223,24 @@ impl Lockfile {
 
         pkgs.sort_by(|a, b| (&a.group, &a.name, &a.version).cmp(&(&b.group, &b.name, &b.version)));
 
-        Self { package: pkgs }
+        Self { targets, package: pkgs }
+    }
+
+    /// Whether the resolution this file records covered every target now
+    /// asked for.
+    ///
+    /// A package names its targets only where variant selection narrowed it
+    /// to some of them, so an absent list means every target the project had
+    /// when the file was written -- and only [`Lockfile::targets`] says which
+    /// those were. A target declared since reached no variant selection of
+    /// its own, neither on a declaration nor on anything under it, so the
+    /// per-platform artifacts it needs were never resolved.
+    ///
+    /// A file written before the field existed records nothing and is taken
+    /// at its word, which leaves the declaration-level check to answer for it
+    /// rather than re-resolving every build.
+    pub fn covers_targets(&self, requested: &[String]) -> bool {
+        self.targets.is_empty() || requested.iter().all(|target| self.targets.contains(target))
     }
 
     /// Check whether the lockfile is up-to-date with respect to the declared dependencies.

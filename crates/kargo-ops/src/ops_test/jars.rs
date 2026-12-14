@@ -76,6 +76,7 @@ mod tests {
     fn only_the_dev_scope_is_this_command_s_to_fetch() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![
                 locked("kotlin-test", Some(DEV_SCOPE)),
                 locked("guava", Some("compile")),
@@ -102,6 +103,7 @@ mod tests {
             .put_jar("com.example", "kotlin-test", "1.0.0", None, b"jar!")
             .expect("the cache is writable");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("kotlin-test", Some(DEV_SCOPE))],
         };
 
@@ -117,6 +119,7 @@ mod tests {
         let manifest = Manifest::parse_toml("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkotlin = \"2.3.0\"\n")
             .expect("the fixture parses");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("guava", Some("compile"))],
         };
 

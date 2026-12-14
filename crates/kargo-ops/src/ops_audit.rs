@@ -160,7 +160,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
     if all_findings.is_empty() {
         ui::status(
             "Audit",
-            &format!("{dep_count} dependencies — none vulnerable in {took}"),
+            &format!("{dep_count} dependencies resolved fresh — none vulnerable in {took}"),
         );
         return Ok(());
     }

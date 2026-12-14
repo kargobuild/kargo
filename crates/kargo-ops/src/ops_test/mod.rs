@@ -231,7 +231,10 @@ mod tests {
                 // the main output a test unit compiles against.
                 discovered: kargo_compiler::source_set_discovery::discover(root, &manifest),
                 manifest,
-                lockfile: Lockfile { package: vec![] },
+                lockfile: Lockfile {
+                    targets: Vec::new(),
+                    package: vec![],
+                },
                 preflight: PreflightResult {
                     jdk: kargo_toolchain::sdk::JdkInfo {
                         home: root.join("jdk"),

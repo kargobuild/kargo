@@ -145,6 +145,7 @@ mod tests {
     #[test]
     fn a_narrowed_fetch_records_what_it_did_not_download() {
         let existing = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("kotlin-test", DEV_SCOPE, Some("dev-sum"), Some("central"))],
         };
         let result = resolution(&[("kotlin-test", DEV_SCOPE)]);
@@ -162,6 +163,7 @@ mod tests {
     #[test]
     fn a_coordinate_at_a_new_version_inherits_nothing() {
         let existing = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("guava", "compile", Some("old-sum"), Some("central"))],
         };
         let mut result = resolution(&[("guava", "compile")]);
@@ -188,6 +190,7 @@ mod tests {
         );
         launcher.group = "org.junit.platform".into();
         let existing = Lockfile {
+            targets: Vec::new(),
             package: vec![launcher],
         };
 

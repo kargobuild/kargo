@@ -27,6 +27,15 @@ The `via` line is the part that matters in practice: it names what pulled the
 vulnerable artifact in, which tells you whether you can fix it by bumping one
 direct dependency.
 
+## What it scans
+
+`kargo audit` resolves your dependency graph again rather than reading
+`Kargo.lock`. The versions it scans are the ones your lockfile pins, but the
+artifacts can differ: a build with a current lockfile compiles against exactly
+the artifacts that file names, while the audit scans whatever your repositories
+answer with now. A lockfile written while a repository was unreachable is where
+the two part company — run `kargo lock` first and they agree again.
+
 ## Filtering by severity
 
 ```bash

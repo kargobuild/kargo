@@ -5,6 +5,7 @@ use kargo_core::lockfile::{LockedDependencyRef, LockedPackage, Lockfile, Resolve
 #[test]
 fn round_trip_serialize_deserialize() {
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: "kotlin-stdlib".to_string(),
             group: "org.jetbrains.kotlin".to_string(),
@@ -40,7 +41,10 @@ fn round_trip_serialize_deserialize() {
 
 #[test]
 fn lockfile_empty_packages_serializes_deserializes() {
-    let lockfile = Lockfile { package: vec![] };
+    let lockfile = Lockfile {
+        targets: Vec::new(),
+        package: vec![],
+    };
     let serialized = lockfile.to_string_pretty().unwrap();
     let deserialized: Lockfile = toml::from_str(&serialized).unwrap();
     assert!(deserialized.package.is_empty());
@@ -75,7 +79,7 @@ fn generate_sorted_lockfile() {
         },
     ];
 
-    let lf = Lockfile::generate(packages);
+    let lf = Lockfile::generate(packages, Vec::new());
     assert_eq!(lf.package.len(), 2);
     assert_eq!(lf.package[0].group, "org.a");
     assert_eq!(lf.package[1].group, "org.z");
@@ -87,28 +91,37 @@ fn generate_sorted_lockfile() {
 /// that literal does not populate.
 #[test]
 fn generate_round_trips_through_toml() {
-    let lf = Lockfile::generate(vec![ResolvedPackageInfo {
-        group: "org.example".to_string(),
-        artifact: "lib".to_string(),
-        version: "1.0".to_string(),
-        scope: Some("compile".to_string()),
-        source: Some("https://repo.maven.apache.org/maven2".to_string()),
-        checksum: Some("abc123".to_string()),
-        targets: vec!["jvm".to_string()],
-        packaging: None,
-        dependencies: vec![],
-        selection: None,
-    }]);
+    let lf = Lockfile::generate(
+        vec![ResolvedPackageInfo {
+            group: "org.example".to_string(),
+            artifact: "lib".to_string(),
+            version: "1.0".to_string(),
+            scope: Some("compile".to_string()),
+            source: Some("https://repo.maven.apache.org/maven2".to_string()),
+            checksum: Some("abc123".to_string()),
+            targets: vec!["jvm".to_string()],
+            packaging: None,
+            dependencies: vec![],
+            selection: None,
+        }],
+        vec!["jvm".to_string()],
+    );
 
     let toml_str = lf.to_string_pretty().unwrap();
     let parsed: Lockfile = toml::from_str(&toml_str).unwrap();
     assert_eq!(parsed.package.len(), 1);
     assert_eq!(parsed.package[0].targets, vec!["jvm"]);
+    assert_eq!(
+        parsed.targets,
+        vec!["jvm"],
+        "the targets the resolution covered survive the file"
+    );
 }
 
 #[test]
 fn is_up_to_date_check() {
     let lf = Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: "lib".to_string(),
             group: "org.example".to_string(),
@@ -130,6 +143,7 @@ fn is_up_to_date_check() {
 #[test]
 fn locked_version_lookup() {
     let lf = Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: "lib".to_string(),
             group: "org.example".to_string(),
@@ -155,6 +169,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
     let path = tmp.path().join("Kargo.lock");
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: "kotlin-stdlib".into(),
             group: "org.jetbrains.kotlin".into(),
@@ -182,9 +197,12 @@ fn a_written_lockfile_carries_the_do_not_edit_header() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
     let path = tmp.path().join("Kargo.lock");
 
-    Lockfile { package: vec![] }
-        .write_to(&path)
-        .expect("the temp dir is writable");
+    Lockfile {
+        targets: Vec::new(),
+        package: vec![],
+    }
+    .write_to(&path)
+    .expect("the temp dir is writable");
 
     let text = std::fs::read_to_string(&path).expect("the file is readable");
     assert!(
@@ -199,9 +217,12 @@ fn writing_over_an_existing_lockfile_replaces_it() {
     let path = tmp.path().join("Kargo.lock");
     std::fs::write(&path, "# stale contents\n").expect("the temp file is writable");
 
-    Lockfile { package: vec![] }
-        .write_to(&path)
-        .expect("an existing lockfile is replaced, not appended to");
+    Lockfile {
+        targets: Vec::new(),
+        package: vec![],
+    }
+    .write_to(&path)
+    .expect("an existing lockfile is replaced, not appended to");
 
     let text = std::fs::read_to_string(&path).expect("the file is readable");
     assert!(!text.contains("stale contents"), "got: {text:?}");
@@ -250,6 +271,7 @@ fn a_lockfile_missing_a_required_field_is_rejected() {
 #[test]
 fn serializing_round_trips_through_a_string() {
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: "lib".into(),
             group: "com.example".into(),
@@ -276,7 +298,10 @@ fn serializing_round_trips_through_a_string() {
 
 #[test]
 fn an_empty_lockfile_reports_itself_as_empty() {
-    let lockfile = Lockfile { package: vec![] };
+    let lockfile = Lockfile {
+        targets: Vec::new(),
+        package: vec![],
+    };
 
     assert_eq!(lockfile.len(), 0);
     assert!(lockfile.is_empty());
@@ -285,6 +310,7 @@ fn an_empty_lockfile_reports_itself_as_empty() {
 #[test]
 fn a_populated_lockfile_reports_its_package_count() {
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![
             LockedPackage {
                 name: "a".into(),
@@ -336,6 +362,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
 #[test]
 fn a_tool_scoped_package_is_not_a_dependency() {
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![
             scoped("lib", None),
             scoped(
@@ -364,6 +391,7 @@ fn a_tool_scoped_package_is_not_a_dependency() {
 fn every_resolution_scope_is_a_dependency() {
     for scope in [None, Some("compile"), Some("test"), Some("ksp"), Some("kapt")] {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![scoped("lib", scope)],
         };
 
@@ -379,6 +407,7 @@ fn every_resolution_scope_is_a_dependency() {
 #[test]
 fn a_jar_entry_writes_no_packaging_line() {
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![scoped("lib", Some("compile"))],
     };
 
@@ -401,6 +430,7 @@ fn an_aar_entry_round_trips_its_packaging() {
     let mut appcompat = scoped("appcompat", Some("compile"));
     appcompat.packaging = Some("aar".into());
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![appcompat],
     };
 
@@ -425,24 +455,27 @@ fn a_lockfile_without_the_field_still_parses() {
 }
 
 fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
-    Lockfile::generate(vec![ResolvedPackageInfo {
-        group: "org.jetbrains.kotlinx".to_string(),
-        artifact: "kotlinx-coroutines-core-jvm".to_string(),
-        version: "1.11.0".to_string(),
-        scope: Some("compile".to_string()),
-        source: None,
-        checksum: None,
-        targets: targets.iter().map(|t| (*t).to_string()).collect(),
-        packaging: None,
-        selection: (!variants.is_empty()).then(|| Selection {
-            from: "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string(),
-            variants: variants
-                .iter()
-                .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
-                .collect(),
-        }),
-        dependencies: vec![],
-    }])
+    Lockfile::generate(
+        vec![ResolvedPackageInfo {
+            group: "org.jetbrains.kotlinx".to_string(),
+            artifact: "kotlinx-coroutines-core-jvm".to_string(),
+            version: "1.11.0".to_string(),
+            scope: Some("compile".to_string()),
+            source: None,
+            checksum: None,
+            targets: targets.iter().map(|t| (*t).to_string()).collect(),
+            packaging: None,
+            selection: (!variants.is_empty()).then(|| Selection {
+                from: "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string(),
+                variants: variants
+                    .iter()
+                    .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
+                    .collect(),
+            }),
+            dependencies: vec![],
+        }],
+        Vec::new(),
+    )
 }
 
 #[test]
@@ -537,6 +570,7 @@ fn a_target_with_no_recorded_selection_makes_the_lockfile_stale() {
 #[test]
 fn a_lockfile_with_no_selections_covers_every_target() {
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: "guava".into(),
             group: "com.google.guava".into(),
@@ -553,6 +587,51 @@ fn a_lockfile_with_no_selections_covers_every_target() {
     let declared = "com.google.guava:guava:33.0.0-jre".to_string();
 
     assert!(lockfile.covers_declarations(&[(declared, vec!["jvm".to_string(), "ios-arm64".to_string()])]));
+}
+
+#[test]
+fn a_lockfile_covers_the_targets_it_was_resolved_for() {
+    let lockfile = Lockfile {
+        targets: vec!["jvm".to_string(), "ios-arm64".to_string()],
+        package: vec![],
+    };
+
+    assert!(
+        lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
+        "the resolution answered for both, so there is nothing left to select"
+    );
+    assert!(
+        lockfile.covers_targets(&["jvm".to_string()]),
+        "dropping a target asks for less than the file already answers for"
+    );
+}
+
+#[test]
+fn a_target_the_lockfile_never_resolved_for_is_not_covered() {
+    let lockfile = Lockfile {
+        targets: vec!["jvm".to_string()],
+        package: vec![],
+    };
+
+    assert!(
+        !lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
+        "no variant was ever selected for the added target, on the declaration or under it, so \
+         every per-platform artifact it needs is missing from the file"
+    );
+}
+
+#[test]
+fn a_lockfile_that_records_no_targets_is_taken_at_its_word() {
+    let lockfile = Lockfile {
+        targets: Vec::new(),
+        package: vec![],
+    };
+
+    assert!(
+        lockfile.covers_targets(&["jvm".to_string(), "ios-arm64".to_string()]),
+        "a file written before the field existed names no targets, and reading that as covering \
+         none would re-resolve the graph on every build"
+    );
 }
 
 const DECLARED: &str = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0";
@@ -584,10 +663,13 @@ fn declaring(targets: &[&str]) -> [(String, Vec<String>); 1] {
 
 #[test]
 fn a_declaration_split_across_platforms_is_covered_by_the_halves_together() {
-    let lockfile = Lockfile::generate(vec![
-        placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
-        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
-    ]);
+    let lockfile = Lockfile::generate(
+        vec![
+            placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
+            placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+        ],
+        Vec::new(),
+    );
 
     assert!(
         lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
@@ -598,10 +680,13 @@ fn a_declaration_split_across_platforms_is_covered_by_the_halves_together() {
 
 #[test]
 fn a_target_added_to_a_split_declaration_makes_the_lockfile_stale() {
-    let lockfile = Lockfile::generate(vec![
-        placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
-        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
-    ]);
+    let lockfile = Lockfile::generate(
+        vec![
+            placed("kotlinx-coroutines-core-jvm", &["jvm"], &["jvm"]),
+            placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+        ],
+        Vec::new(),
+    );
 
     assert!(
         !lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64", "ios-x64"])),
@@ -612,7 +697,7 @@ fn a_target_added_to_a_split_declaration_makes_the_lockfile_stale() {
 
 #[test]
 fn a_declaration_resolved_where_it_was_asked_for_covers_every_target() {
-    let lockfile = Lockfile::generate(vec![placed("kotlinx-coroutines-core", &[], &[])]);
+    let lockfile = Lockfile::generate(vec![placed("kotlinx-coroutines-core", &[], &[])], Vec::new());
 
     assert!(
         lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
@@ -623,10 +708,13 @@ fn a_declaration_resolved_where_it_was_asked_for_covers_every_target() {
 
 #[test]
 fn a_declaration_half_in_place_and_half_redirected_is_covered_by_both() {
-    let lockfile = Lockfile::generate(vec![
-        placed("kotlinx-coroutines-core", &["jvm"], &[]),
-        placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
-    ]);
+    let lockfile = Lockfile::generate(
+        vec![
+            placed("kotlinx-coroutines-core", &["jvm"], &[]),
+            placed("kotlinx-coroutines-core-iosarm64", &["ios-arm64"], &["ios-arm64"]),
+        ],
+        Vec::new(),
+    );
 
     assert!(
         lockfile.covers_declarations(&declaring(&["jvm", "ios-arm64"])),
@@ -640,11 +728,10 @@ fn a_declaration_half_in_place_and_half_redirected_is_covered_by_both() {
 /// no variant and the file records none for it.
 #[test]
 fn a_target_that_reached_a_package_through_a_pom_needs_no_variant_there() {
-    let lockfile = Lockfile::generate(vec![placed(
-        "kotlinx-coroutines-core-jvm",
-        &["jvm", "android"],
-        &["jvm"],
-    )]);
+    let lockfile = Lockfile::generate(
+        vec![placed("kotlinx-coroutines-core-jvm", &["jvm", "android"], &["jvm"])],
+        Vec::new(),
+    );
 
     assert!(
         lockfile.covers_declarations(&declaring(&["jvm"])),

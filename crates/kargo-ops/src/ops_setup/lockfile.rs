@@ -58,6 +58,9 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
     // Matching versions are not enough once targets are in play: a target
     // added since the lockfile was written has no variant recorded for it, and
     // the per-platform artifacts it needs were never resolved.
+    if !lockfile.covers_targets(&kargo_resolver::resolver::target_names(manifest)) {
+        return true;
+    }
     if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
         return true;
     }
@@ -199,6 +202,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let digest = cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("lib", Some(&digest))],
         };
 
@@ -210,6 +214,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("lib", Some(WRONG_SHA256))],
         };
 
@@ -228,6 +233,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         cache_jar(tmp.path(), "com.example", "no-checksum", "1.0.0");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![
                 locked("no-checksum", None),
                 locked("blank-checksum", Some("")),
@@ -283,6 +289,46 @@ mod tests {
         assert!(
             needs_resolve(tmp.path(), &manifest, &lockfile_path),
             "an unreadable lockfile is no better than a missing one"
+        );
+    }
+
+    fn two_target_project() -> Manifest {
+        Manifest::parse_toml(&format!(
+            "{MANIFEST}[dependencies]\nlib = \"com.example:lib:1.0.0\"\n[targets.jvm]\n[targets.ios-arm64]\n"
+        ))
+        .expect("the fixture manifest is valid TOML")
+    }
+
+    fn lock_resolved_for(targets: &str) -> String {
+        format!("targets = {targets}\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n")
+    }
+
+    #[test]
+    fn a_target_added_since_the_lockfile_was_written_has_to_be_resolved() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(&lockfile_path, lock_resolved_for("[\"jvm\"]").as_bytes());
+        cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
+
+        assert!(
+            needs_resolve(tmp.path(), &two_target_project(), &lockfile_path),
+            "the package names no targets, which means every target the project had when the file \
+             was written, so only the file's own target set can say that the one added since was \
+             never resolved for"
+        );
+    }
+
+    #[test]
+    fn a_lockfile_resolved_for_every_declared_target_stands() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(&lockfile_path, lock_resolved_for("[\"jvm\", \"ios-arm64\"]").as_bytes());
+        cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
+
+        assert!(
+            !needs_resolve(tmp.path(), &two_target_project(), &lockfile_path),
+            "both targets were resolved for and the JAR is cached, so re-resolving would cost a \
+             network round trip per direct dependency for nothing"
         );
     }
 

@@ -63,6 +63,7 @@ fn an_aar_dependency_contributes_its_classes_jar_and_keeps_the_rest() {
     vendored(root, "collection", "collection-1.7.0.jar", b"jar");
 
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![
             locked(GROUP, ARTIFACT, Some(AAR_PACKAGING)),
             locked(GROUP, "collection", None),

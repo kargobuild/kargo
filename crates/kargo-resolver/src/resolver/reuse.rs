@@ -246,6 +246,7 @@ mod tests {
     #[test]
     fn lock_index_lookup() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![kargo_core::lockfile::LockedPackage {
                 name: "kotlinx-coroutines-core".to_string(),
                 group: "org.jetbrains.kotlinx".to_string(),
@@ -276,6 +277,7 @@ mod tests {
     #[test]
     fn a_direct_dependency_at_its_locked_version_is_not_stale() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("com.example", "lib", "1.0.0", &[])],
         };
 
@@ -290,6 +292,7 @@ mod tests {
     #[test]
     fn a_changed_direct_dependency_invalidates_its_whole_subtree() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![
                 locked("com.example", "lib", "1.0.0", &[("com.example", "mid", "1.0.0")]),
                 locked("com.example", "mid", "1.0.0", &[("com.example", "leaf", "1.0.0")]),
@@ -315,6 +318,7 @@ mod tests {
     #[test]
     fn a_dependency_absent_from_the_lockfile_is_stale() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("com.example", "other", "1.0.0", &[])],
         };
 
@@ -329,6 +333,7 @@ mod tests {
     #[test]
     fn a_cycle_in_the_locked_graph_does_not_hang_the_walk() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![
                 locked("com.example", "a", "1.0.0", &[("com.example", "b", "1.0.0")]),
                 locked("com.example", "b", "1.0.0", &[("com.example", "a", "1.0.0")]),

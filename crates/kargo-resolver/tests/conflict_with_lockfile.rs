@@ -63,6 +63,7 @@ async fn repository() -> MockServer {
 
 fn locking(group: &str, artifact: &str, version: &str) -> Lockfile {
     Lockfile {
+        targets: Vec::new(),
         package: vec![LockedPackage {
             name: artifact.to_string(),
             group: group.to_string(),

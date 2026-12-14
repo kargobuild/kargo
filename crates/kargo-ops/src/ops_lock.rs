@@ -114,7 +114,7 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
         learned: &HashMap::new(),
     }));
 
-    let lockfile = Lockfile::generate(lock_packages);
+    let lockfile = Lockfile::generate(lock_packages, resolver::target_names(&manifest));
     let lockfile_path = project_root.join("Kargo.lock");
     lockfile.write_to(&lockfile_path)?;
 

@@ -100,6 +100,7 @@ mod tests {
         for name in ["kotlin-test", "kotlin-test-junit5", "junit", "junit-jupiter-api"] {
             assert!(
                 lockfile_needs_junit(&Lockfile {
+                    targets: Vec::new(),
                     package: vec![locked(name)]
                 }),
                 "`{name}` means the project runs tests through the JUnit platform"
@@ -110,6 +111,7 @@ mod tests {
     #[test]
     fn lockfile_needs_junit_is_false_for_a_project_without_a_test_framework() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("kotlinx-coroutines-core")],
         };
 
@@ -132,6 +134,7 @@ mod tests {
 
         assert!(
             !lockfile_needs_junit(&Lockfile {
+                targets: Vec::new(),
                 package: vec![launcher.clone()]
             }),
             "a project that has dropped its test framework runs `fun main()` tests again, \
@@ -139,6 +142,7 @@ mod tests {
         );
         assert!(
             lockfile_needs_junit(&Lockfile {
+                targets: Vec::new(),
                 package: vec![launcher, locked("kotlin-test")]
             }),
             "the framework beside it is what the answer comes from"
@@ -147,13 +151,17 @@ mod tests {
 
     #[test]
     fn lockfile_needs_junit_is_false_for_an_empty_lockfile() {
-        assert!(!lockfile_needs_junit(&Lockfile { package: vec![] }));
+        assert!(!lockfile_needs_junit(&Lockfile {
+            targets: Vec::new(),
+            package: vec![]
+        }));
     }
 
     #[tokio::test]
     async fn ensure_junit_platform_fetches_nothing_without_a_test_framework() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("kotlinx-serialization-json")],
         };
 

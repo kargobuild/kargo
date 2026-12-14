@@ -131,6 +131,7 @@ mod tests {
     fn a_package_without_a_checksum_is_not_checkable() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("com.example", "no-checksum", None)],
         };
 
@@ -144,6 +145,7 @@ mod tests {
     fn a_package_with_an_empty_checksum_is_not_checkable() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("com.example", "blank", Some(""))],
         };
 
@@ -154,6 +156,7 @@ mod tests {
     fn a_package_whose_jar_is_not_cached_is_not_checkable() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("com.example", "absent", Some("deadbeef"))],
         };
 

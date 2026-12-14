@@ -179,6 +179,12 @@ pub fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
     }
 }
 
+/// [`declared_targets`] as `Kargo.lock` names them, which is what the file
+/// records a resolution as having covered.
+pub fn target_names(manifest: &Manifest) -> Vec<String> {
+    declared_targets(manifest).iter().map(ToString::to_string).collect()
+}
+
 // `ksp` and `kapt` are build-time only and are kept off the runtime classpath
 // downstream, which is why they carry their own scope rather than `compile`.
 fn collect_direct_deps(manifest: &Manifest) -> Vec<Declared> {

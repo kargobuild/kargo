@@ -619,6 +619,7 @@ fn as_lockfile(result: &ResolutionResult) -> kargo_core::lockfile::Lockfile {
                 dependencies: vec![],
             })
             .collect(),
+        Vec::new(),
     )
 }
 
@@ -837,6 +838,7 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
 async fn recorded_placements_that_pass_a_target_between_them_fail_rather_than_spinning() {
     let outage = without_metadata().await;
     let circular = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
         package: vec![
             recorded("a2", "com.example:a:1.0.0"),
             recorded("a3", "com.example:a:1.0.0"),
