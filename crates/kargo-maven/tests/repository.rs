@@ -111,6 +111,9 @@ fn a_coordinate_that_addresses_a_path_of_its_own_is_named() {
         ("com.example", "%2e%2e", "1.0.0"),
         ("com.example", "lib", "%2E%2E"),
         ("com.example", ".%2e", "1.0.0"),
+        ("com.example", ".\t.", "1.0.0"),
+        ("com.example", ".\n.", "1.0.0"),
+        ("com.example", "lib", ".\r."),
     ] {
         assert!(
             repository::escapes_layout(group, artifact, version).is_some(),

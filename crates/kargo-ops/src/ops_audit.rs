@@ -171,7 +171,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
     for line in render_report(&all_findings, dep_count) {
         ui::data(&line);
     }
-    ui::status("Audit", &format!("{dep_count} dependencies scanned in {took}"));
+    ui::status("Audit", &format!("{dep_count} resolved dependencies scanned in {took}"));
 
     if let Some(ref threshold) = opts.fail_on {
         if exceeds_threshold(&all_findings, threshold) {

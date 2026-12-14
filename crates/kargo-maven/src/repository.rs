@@ -43,8 +43,13 @@ pub fn escapes_layout<'a>(group: &'a str, artifact: &'a str, version: &'a str) -
 /// `.%2e` as dot segments and removes them, so they leave the base path as
 /// surely as `..` does -- and nothing in a Maven coordinate is written
 /// percent-encoded.
+///
+/// A control character is refused for the same reason one hop later: the URL
+/// parser deletes tab, newline and carriage return before it reads the path, so
+/// `.<tab>.` is one ordinary name to the filesystem and a dot segment to the
+/// request that is actually sent.
 pub fn is_one_plain_name(name: &str) -> bool {
-    if name.contains(['/', '\\', ':', '%']) {
+    if name.contains(['/', '\\', ':', '%']) || name.contains(char::is_control) {
         return false;
     }
     let mut components = std::path::Path::new(name).components();

@@ -133,7 +133,7 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
 // indistinguishable from a hang.
 async fn ensure_dev_dependencies(project_dir: &Path, build: &BuildResult) -> miette::Result<bool> {
     let spinner = ui::spinner("Fetching test dependencies...");
-    let fetched = jars::ensure_dev_dependencies(project_dir, &build.manifest, &build.lockfile).await;
+    let fetched = jars::ensure_dev_dependencies(project_dir, &build.manifest, &build.lockfile, build.target).await;
     spinner.finish_and_clear();
     fetched
 }

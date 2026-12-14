@@ -38,11 +38,15 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     Ok(())
 }
 
+// Every section resolution reads, `[target.<name>.dependencies]` included: a
+// project whose only dependency is one target's still has a graph to keep
+// current, and returning early here skipped the whole check for it.
 fn declares_no_dependencies(manifest: &Manifest) -> bool {
     manifest.dependencies.is_empty()
         && manifest.dev_dependencies.is_empty()
         && manifest.ksp.is_empty()
         && manifest.kapt.is_empty()
+        && manifest.target.values().all(|target| target.dependencies.is_empty())
 }
 
 fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) -> bool {
@@ -265,6 +269,20 @@ mod tests {
         assert!(
             !declares_no_dependencies(&manifest),
             "a KSP processor is resolved and locked like any other dependency"
+        );
+    }
+
+    #[test]
+    fn a_target_specific_dependency_is_enough_to_need_a_lockfile() {
+        let manifest = Manifest::parse_toml(&format!(
+            "{MANIFEST}[target.jvm.dependencies]\nguava = \"com.google.guava:guava:33.0.0-jre\"\n"
+        ))
+        .expect("the fixture manifest is valid TOML");
+
+        assert!(
+            !declares_no_dependencies(&manifest),
+            "resolution reads the section, so a project declaring only there still has a graph \
+             whose freshness and checksums have to be checked"
         );
     }
 

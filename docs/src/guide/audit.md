@@ -29,12 +29,19 @@ direct dependency.
 
 ## What it scans
 
-`kargo audit` resolves your dependency graph again rather than reading
-`Kargo.lock`. The versions it scans are the ones your lockfile pins, but the
-artifacts can differ: a build with a current lockfile compiles against exactly
-the artifacts that file names, while the audit scans whatever your repositories
-answer with now. A lockfile written while a repository was unreachable is where
-the two part company — run `kargo lock` first and they agree again.
+`kargo audit` resolves your dependency graph again, reading `Kargo.lock` for the
+versions it pinned and the per-platform artifacts it recorded. Those versions are
+what it scans — with one exception: changing a declaration in `Kargo.toml`
+invalidates everything beneath it, so that subtree is resolved from POMs again
+and can scan versions your lockfile does not name. Run `kargo lock` first if you
+want the two to agree.
+
+Which *artifact* it scans for a multiplatform dependency can also differ from
+the one a build compiles against. The audit prefers what your repositories
+publish now and falls back to the recorded placement only when that cannot be
+reached, while a build with a current lockfile takes the file at its word and
+asks nothing. A lockfile written while a repository was unreachable is where the
+two part company.
 
 ## Filtering by severity
 

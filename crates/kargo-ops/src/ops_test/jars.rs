@@ -10,6 +10,7 @@ use std::path::Path;
 
 use kargo_core::lockfile::Lockfile;
 use kargo_core::manifest::Manifest;
+use kargo_core::target::KotlinTarget;
 use kargo_maven::cache::LocalCache;
 
 use crate::ops_fetch::DEV_SCOPE;
@@ -25,9 +26,10 @@ pub(super) async fn ensure_dev_dependencies(
     project_dir: &Path,
     manifest: &Manifest,
     lockfile: &Lockfile,
+    target: KotlinTarget,
 ) -> miette::Result<bool> {
     let cache = LocalCache::shared(project_dir);
-    let missing = missing_dev_jars(lockfile, &cache);
+    let missing = missing_dev_jars(lockfile, &cache, target);
     if missing.is_empty() {
         return Ok(false);
     }
@@ -41,11 +43,15 @@ pub(super) async fn ensure_dev_dependencies(
     Ok(fetched)
 }
 
-fn missing_dev_jars(lockfile: &Lockfile, cache: &LocalCache) -> Vec<(String, String, String)> {
+// By target as well as by scope, for the reason `classpath::assemble` filters
+// by it: a multiplatform dev-dependency resolves to one artifact per platform,
+// and the ones this run will not compile against are not its to fetch.
+fn missing_dev_jars(lockfile: &Lockfile, cache: &LocalCache, target: KotlinTarget) -> Vec<(String, String, String)> {
     lockfile
         .package
         .iter()
         .filter(|pkg| pkg.scope.as_deref() == Some(DEV_SCOPE))
+        .filter(|pkg| pkg.serves(target.kebab_name()))
         .filter(|pkg| cache.get_locked(pkg).is_none())
         .map(|pkg| (pkg.group.clone(), pkg.name.clone(), pkg.version.clone()))
         .collect()
@@ -72,6 +78,13 @@ mod tests {
         }
     }
 
+    fn serving(name: &str, targets: &[&str]) -> LockedPackage {
+        LockedPackage {
+            targets: targets.iter().map(|t| (*t).to_string()).collect(),
+            ..locked(name, Some(DEV_SCOPE))
+        }
+    }
+
     #[test]
     fn only_the_dev_scope_is_this_command_s_to_fetch() {
         let cache = LocalCache::new(Path::new("nowhere"));
@@ -85,13 +98,38 @@ mod tests {
             ],
         };
 
-        let missing = missing_dev_jars(&lockfile, &cache);
+        let missing = missing_dev_jars(&lockfile, &cache, KotlinTarget::Jvm);
 
         assert_eq!(
             missing,
             vec![("com.example".into(), "kotlin-test".into(), "1.0.0".into())],
             "a compile jar is the build's to fetch and a processor jar the KSP pass's; \
              picking those up here would fetch what is not this pass's to fetch"
+        );
+    }
+
+    #[test]
+    fn only_the_target_under_test_is_fetched_for() {
+        let cache = LocalCache::new(Path::new("nowhere"));
+        let lockfile = Lockfile {
+            targets: vec!["jvm".to_string(), "ios-arm64".to_string()],
+            package: vec![
+                serving("kotlin-test-jvm", &["jvm"]),
+                serving("kotlin-test-iosarm64", &["ios-arm64"]),
+                serving("kotlin-test-annotations", &[]),
+            ],
+        };
+
+        let missing = missing_dev_jars(&lockfile, &cache, KotlinTarget::Jvm);
+
+        assert_eq!(
+            missing,
+            vec![
+                ("com.example".into(), "kotlin-test-jvm".into(), "1.0.0".into()),
+                ("com.example".into(), "kotlin-test-annotations".into(), "1.0.0".into()),
+            ],
+            "the iOS klib is on no classpath this run assembles, and a package naming no target \
+             is every target's"
         );
     }
 
@@ -108,7 +146,7 @@ mod tests {
         };
 
         assert!(
-            missing_dev_jars(&lockfile, &cache).is_empty(),
+            missing_dev_jars(&lockfile, &cache, KotlinTarget::Jvm).is_empty(),
             "the common case is a warm cache, which must reach no repository"
         );
     }
@@ -123,7 +161,7 @@ mod tests {
             package: vec![locked("guava", Some("compile"))],
         };
 
-        let fetched = ensure_dev_dependencies(tmp.path(), &manifest, &lockfile)
+        let fetched = ensure_dev_dependencies(tmp.path(), &manifest, &lockfile, KotlinTarget::Jvm)
             .await
             .expect("having nothing to do is not a failure");
 

@@ -56,9 +56,12 @@ them. The next build resolves again and rewrites the file. Removing a target
 does not: what the file records already answers for everything you still ask
 for.
 
-A lockfile written before this field existed does not carry it, and is taken as
-covering what it was resolved for. The next command that rewrites it adds the
-key.
+A lockfile written before this field existed does not carry it. Such a file is
+accepted for every target, including one you add afterwards — the check above
+has nothing to compare against, so it cannot tell that the target is new. The
+artifacts for it were still never chosen. Run `kargo lock` after adding a target
+to a project whose lockfile predates the key; the rewrite adds it, and every
+check after that is automatic.
 
 ### `[[package]]`
 
