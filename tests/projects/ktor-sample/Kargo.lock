@@ -99,7 +99,7 @@ group = "io.ktor"
 version = "3.6.2"
 checksum = "fb9e7b611c88f6d2e7ebcf0bc43b970747f6356d1cfff57eb91f2dbb27e14dd8"
 source = "https://repo.maven.apache.org/maven2"
-scope = "test"
+scope = "runtime"
 
 [[package.dependencies]]
 name = "ktor-sse-jvm"
@@ -149,7 +149,11 @@ version = "3.6.2"
 checksum = "041be33ed29abe6fda729a79c1de580d78263df4d5b8d0f8b8695191679f289e"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
-dependencies = []
+
+[[package.dependencies]]
+name = "kotlinx-io-core-jvm"
+group = "org.jetbrains.kotlinx"
+version = "0.6.0"
 
 [[package]]
 name = "ktor-network-jvm"
@@ -260,6 +264,11 @@ version = "3.6.2"
 
 [[package.dependencies]]
 name = "ktor-server-csrf-jvm"
+group = "io.ktor"
+version = "3.6.2"
+
+[[package.dependencies]]
+name = "ktor-client-core-jvm"
 group = "io.ktor"
 version = "3.6.2"
 
@@ -488,7 +497,7 @@ group = "io.ktor"
 version = "3.6.2"
 checksum = "ced1e08eaaaaca1aa6fc09f575c81025044604f038448d1105de478023f2ede6"
 source = "https://repo.maven.apache.org/maven2"
-scope = "test"
+scope = "runtime"
 dependencies = []
 
 [[package]]
@@ -519,7 +528,7 @@ group = "io.ktor"
 version = "3.6.2"
 checksum = "92a526b7e9b9a7e1acbc8539f84a3b6d69505365465991373fcb5212596b6d36"
 source = "https://repo.maven.apache.org/maven2"
-scope = "test"
+scope = "runtime"
 dependencies = []
 
 [[package]]
@@ -1007,7 +1016,7 @@ group = "org.jetbrains.kotlinx"
 version = "0.6.0"
 checksum = "baa77a783d70a66af88d6898a1d4971e4aa84e62b26418057379bdf09fb5bada"
 source = "https://repo.maven.apache.org/maven2"
-scope = "runtime"
+scope = "compile"
 dependencies = []
 
 [[package]]
@@ -1016,7 +1025,7 @@ group = "org.jetbrains.kotlinx"
 version = "0.6.0"
 checksum = "42523c80823d31ef59fae42c9252ef1d3b1189ca9d3cc3adfd402a29d063e6ff"
 source = "https://repo.maven.apache.org/maven2"
-scope = "runtime"
+scope = "compile"
 
 [[package.dependencies]]
 name = "kotlinx-io-bytestring-jvm"

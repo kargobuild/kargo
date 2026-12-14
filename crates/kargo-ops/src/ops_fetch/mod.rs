@@ -23,8 +23,8 @@ use kargo_maven::download;
 use kargo_resolver::resolver::{self, ResolutionResult};
 use kargo_util::ui;
 
-pub(crate) use record::previous_sources;
 pub use record::resolution_to_lockfile_packages;
+pub(crate) use record::{previous_checksums, previous_sources};
 pub use verify::verify_checksums;
 
 /// The scope a dev-dependency resolves in, and the one `--skip-dev` leaves
@@ -172,7 +172,7 @@ fn selected<'a>(
 ) -> (Vec<&'a resolver::ResolvedArtifact>, cached::Verified<'a>) {
     let survey = cached::survey(result, cache);
     let mut to_download = survey.missing.clone();
-    let verified = survey.verify(&cached::locked_checksums(existing));
+    let verified = survey.verify(&previous_checksums(result, existing));
     to_download.extend(verified.corrupted.iter().copied());
     to_download.retain(|artifact| scope.wants(&artifact.scope));
     (to_download, verified)

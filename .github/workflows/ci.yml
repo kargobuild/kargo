@@ -108,6 +108,7 @@ jobs:
           for sample in tests/projects/*/; do
             (cd "$sample" && "$GITHUB_WORKSPACE/target/debug/kargo" fetch)
           done
+          git diff --exit-code HEAD -- 'tests/projects/*/Kargo.lock'
       # One test at a time: each one spawns a Kotlin compile, and several JVMs
       # at once on a four-core runner buy wall-clock with memory pressure.
       - name: Sample project builds
@@ -188,6 +189,7 @@ jobs:
           for sample in tests/projects/*/; do
             (cd "$sample" && "$GITHUB_WORKSPACE/target/debug/kargo" fetch)
           done
+          git diff --exit-code HEAD -- 'tests/projects/*/Kargo.lock'
       # `clean` plus repeated `--no-report` runs is how cargo-llvm-cov merges
       # several invocations into one profile. The e2e targets need their own
       # because they are opt-in behind KARGO_E2E and must be serialized.

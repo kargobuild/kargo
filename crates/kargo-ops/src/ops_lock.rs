@@ -11,11 +11,9 @@ use kargo_maven::download;
 use kargo_resolver::resolver;
 use kargo_util::ui;
 
-use crate::ops_fetch::resolution_to_lockfile_packages;
+use crate::ops_fetch::{previous_checksums, previous_sources, resolution_to_lockfile_packages};
 
-// `lock` downloads nothing, so an artifact the cache does not hold is locked
-// without a checksum rather than fetched for one. Hashing is CPU-bound and
-// independent per file, so the jars are hashed on a thread each.
+// Hashing cached artifacts is CPU-bound and independent per file.
 fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> HashMap<String, String> {
     let jars: Vec<(String, std::path::PathBuf)> = result
         .artifacts
@@ -90,13 +88,10 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
         ui::diagnostic(result.conflicts.to_string().trim_end());
     }
 
-    let checksums = cached_checksums(&result, &cache);
-
-    // `kargo lock` fetches nothing, so it learns nothing new about where a jar
-    // came from; what the previous lockfile recorded is carried forward and
-    // anything else is left unsaid rather than guessed at.
     let existing = crate::load_lockfile(project_root);
-    let sources = crate::ops_fetch::previous_sources(existing.as_ref());
+    let mut checksums = previous_checksums(&result, existing.as_ref());
+    checksums.extend(cached_checksums(&result, &cache));
+    let sources = previous_sources(&result, existing.as_ref());
     let mut lock_packages = resolution_to_lockfile_packages(&result, &checksums, &sources);
 
     // The tool jars are the project's too, and a `lock` that left them out

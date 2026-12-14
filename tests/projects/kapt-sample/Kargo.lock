@@ -271,6 +271,7 @@ name = "kotlin-reflect"
 group = "org.jetbrains.kotlin"
 version = "2.3.0"
 checksum = "714df4be819545ff4de1f36aa2183e0dea94b4c8cdf7ca29e9c89919baf36362"
+source = "https://repo.maven.apache.org/maven2"
 scope = "kapt"
 dependencies = []
 
@@ -291,6 +292,8 @@ version = "13.0"
 name = "kotlin-stdlib-jdk7"
 group = "org.jetbrains.kotlin"
 version = "2.3.0"
+checksum = "5886a23865e68668a235c25645f4e367e8b4b19b9b12098633fb0f74f1a554b1"
+source = "https://repo.maven.apache.org/maven2"
 scope = "kapt"
 dependencies = []
 
@@ -299,6 +302,7 @@ name = "kotlin-stdlib-jdk8"
 group = "org.jetbrains.kotlin"
 version = "2.3.0"
 checksum = "9c12ce489a51dd49df1a11f439122631a4ec86da8cd089dadc6a9a187cb7d88c"
+source = "https://repo.maven.apache.org/maven2"
 scope = "kapt"
 
 [[package.dependencies]]

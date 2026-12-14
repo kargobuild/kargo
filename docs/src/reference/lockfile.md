@@ -61,6 +61,10 @@ other `[[package]]` entries. Storing edges rather than a flat list is what lets
 resolving the same manifest twice produces byte-identical output. A diff shows
 dependency changes, not reordering noise.
 
+`kargo lock` carries forward known checksums and sources for unchanged
+artifact versions and packaging, including with an empty cache. For a new
+artifact, those fields can be absent until `kargo fetch` obtains the artifact.
+
 **Complete.** Every transitive artifact appears, not just your direct
 dependencies.
 

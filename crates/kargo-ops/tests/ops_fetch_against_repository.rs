@@ -435,6 +435,36 @@ async fn dev_only_downloads_the_dev_half_and_locks_both() {
     );
 }
 
+#[tokio::test]
+async fn skipping_a_mismatched_dev_jar_keeps_the_lock_usable_for_production() {
+    store();
+    let server = MockServer::start().await;
+    serve_prod_and_dev(&server, "shared-copy").await;
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    prod_and_dev(tmp.path(), &server.uri(), "shared-copy");
+    fetch(tmp.path(), &all()).await.expect("the first fetch");
+
+    let jar = cached_jar("com.example", "shared-copy-dev", "1.0.0");
+    std::fs::write(&jar, b"wrong bytes").expect("replace the cached dev jar");
+    let before = std::fs::read(tmp.path().join("Kargo.lock")).expect("the original lockfile");
+
+    fetch(tmp.path(), &narrowed(Scope::SkipDev))
+        .await
+        .expect("the narrowed fetch");
+
+    kargo_ops::ops_setup::ensure_lockfile(tmp.path())
+        .await
+        .expect("an excluded dev dependency must not block production builds");
+    fetch(tmp.path(), &narrowed(Scope::DevOnly))
+        .await
+        .expect("the dev fetch repairs the rejected jar");
+    verify_checksums(tmp.path()).expect("the replacement agrees with the lockfile");
+    assert_eq!(
+        std::fs::read(tmp.path().join("Kargo.lock")).expect("the new lockfile"),
+        before
+    );
+}
+
 /// The invariant that makes the two flags safe to reach for: run a full fetch,
 /// drop the dev jar from the cache, re-fetch with `--skip-dev`, and the
 /// lockfile is the same bytes. The graph is resolved whole either way, so what

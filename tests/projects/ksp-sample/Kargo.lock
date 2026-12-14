@@ -311,6 +311,7 @@ name = "kotlin-stdlib"
 group = "org.jetbrains.kotlin"
 version = "2.3.0"
 checksum = "887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1"
+source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 

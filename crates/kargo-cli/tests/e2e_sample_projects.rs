@@ -19,18 +19,19 @@
 mod support;
 
 use support::{
-    appears_while_running, copy_sample, generated, jar_entries, jar_entry_text, kargo_err, kargo_ok, kargo_spawn,
-    lockfile_text, port_is_free, read, samples_dir, stop_politely, variant_dir, walk, write,
+    appears_while_running, copy_sample, generated, jar_entries, jar_entry_text, kargo_err, kargo_in, kargo_ok,
+    kargo_spawn, lockfile_text, port_is_free, read, samples_dir, stop_politely, variant_dir, walk, write,
 };
 
 /// Every sample under `tests/projects/`. The lockfile check covers all of
 /// them; the build checks pick the ones that are not already built by
 /// `e2e_annotation_processing`.
-const SAMPLES: [&str; 5] = [
+const SAMPLES: [&str; 6] = [
     "jvm-sample",
     "kmp-sample",
     "ksp-sample",
     "kapt-sample",
+    "ktor-sample",
     "mixed-ap-sample",
 ];
 
@@ -696,6 +697,28 @@ fn watch_reports_a_program_that_died_with_no_change_to_reveal_it() {
     assert!(
         written.contains("com.example.ApplicationKt"),
         "the line has to name the program that ended:\n{written}"
+    );
+}
+
+#[test]
+fn lock_preserves_recorded_checksums_with_an_empty_cache() {
+    require_e2e!("lock_preserves_recorded_checksums_with_an_empty_cache");
+
+    let sample = samples_dir().join("jvm-sample");
+    let project = tempfile::tempdir().expect("create cold sample directory");
+    let dir = project.path();
+    for file in ["Kargo.toml", "Kargo.lock"] {
+        std::fs::copy(sample.join(file), dir.join(file)).expect("copy sample input");
+    }
+
+    kargo_in(dir)
+        .env("KARGO_HOME", dir.join("isolated-home"))
+        .arg("lock")
+        .assert()
+        .success();
+    assert_eq!(
+        lockfile_text(&dir.join("Kargo.lock")),
+        lockfile_text(&sample.join("Kargo.lock"))
     );
 }
 
