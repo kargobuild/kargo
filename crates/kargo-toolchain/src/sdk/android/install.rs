@@ -96,7 +96,7 @@ pub async fn prompt_and_install_android_sdk(compile_sdk: u32) -> miette::Result<
     let selection = if std::io::stdin().is_terminal() {
         Select::new()
             .with_prompt("  Android SDK not found. What would you like to do?")
-            .items(&labels)
+            .items(labels)
             .default(0)
             .interact()
             .map_err(|e| KargoError::Toolchain {
