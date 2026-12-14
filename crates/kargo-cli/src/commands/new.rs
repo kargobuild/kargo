@@ -136,7 +136,7 @@ fn pick(registry: &template::Registry) -> Result<String> {
 
     let at = Select::new()
         .with_prompt("Template")
-        .items(&menu.labels())
+        .items(menu.labels())
         .default(menu.start)
         .interact()
         .map_err(interrupted)?;
