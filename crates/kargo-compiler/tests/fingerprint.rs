@@ -457,7 +457,7 @@ fn the_fingerprint_byte_format_is_unchanged() {
     hasher.update(b"proc:");
     hasher.update(b"p.jar");
     hasher.update(b"\n");
-    let expected = format!("{:x}", hasher.finalize());
+    let expected = kargo_util::hash::hex(&hasher.finalize());
 
     assert_eq!(
         fingerprint::compute(&u, "2.3.0").hash,
