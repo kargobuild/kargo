@@ -14,8 +14,12 @@ use miette::Diagnostic;
 use thiserror::Error;
 
 mod exit;
+mod integrity;
 
-pub use exit::{EXIT_BUILD, EXIT_FAILURE, EXIT_MANIFEST, EXIT_NETWORK, EXIT_RESOLUTION, EXIT_TOOLCHAIN, EXIT_USAGE};
+pub use exit::{
+    status_of, EXIT_BUILD, EXIT_FAILURE, EXIT_MANIFEST, EXIT_NETWORK, EXIT_RESOLUTION, EXIT_TOOLCHAIN, EXIT_USAGE,
+};
+pub use integrity::Integrity;
 
 /// Unified error type for all Kargo operations.
 #[derive(Debug, Error, Diagnostic)]
@@ -174,31 +178,12 @@ pub enum KargoError {
         message: String,
     },
 
-    /// A downloaded or cached artifact did not match its expected checksum.
-    #[error("{message}")]
-    #[diagnostic(
-        code(kargo::checksum),
-        help("The cached artifact may be corrupt; `kargo fetch` replaces it, and `kargo self clean` empties the artifact cache if that is not enough")
-    )]
-    Checksum {
-        /// The coordinate, the expected digest and the actual one.
-        message: String,
-    },
-
-    /// A self-update download could not be verified against the checksums the
-    /// release publishes. Distinct from `Checksum`, whose next step is to clear
-    /// the artifact cache: here there is nothing cached, the file is a binary
-    /// about to replace the running one, and the only safe move is not to
-    /// install it.
-    #[error("{message}")]
-    #[diagnostic(
-        code(kargo::self_update_integrity),
-        help("The update was not installed. Download it yourself from https://github.com/kargobuild/kargo/releases/latest and check it against sha256sums.txt before replacing the binary")
-    )]
-    SelfUpdateIntegrity {
-        /// Which asset failed, and what was expected of it.
-        message: String,
-    },
+    /// Bytes that did not match the digest expected of them. Its own type
+    /// because the cases differ in what to do next and in nothing else; they
+    /// share this one's exit status.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Integrity(#[from] Integrity),
 
     /// `self update` was asked to replace a binary a package manager owns.
     #[error("Kargo was installed with {manager}, which manages this binary")]

@@ -36,7 +36,7 @@ pub fn is_installed(version: &KotlinVersion) -> bool {
 /// # Errors
 ///
 /// `KargoError::Network` if the archive or its checksum cannot be fetched,
-/// `KargoError::Checksum` if the two disagree, and `KargoError::Toolchain` or
+/// `Integrity::Cached` if the two disagree, and `KargoError::Toolchain` or
 /// `KargoError::Io` if the archive cannot be extracted into place.
 pub async fn kotlin(version: &KotlinVersion, mirror: Option<&str>) -> miette::Result<PathBuf> {
     let dest = toolchain_dir(version);

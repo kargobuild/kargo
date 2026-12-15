@@ -153,14 +153,13 @@ async fn fetch_one(
     }
 
     if served_other_bytes {
-        return Err(kargo_util::errors::KargoError::Checksum {
+        return Err(kargo_util::errors::Integrity::Served {
             message: format!(
                 "No repository served the {group}:{name}:{version} that Kargo.lock records.\n  \
                  expected: {}\n  \
                  served:   {}\n  \
-                 Nothing was cached. Either the artifact was republished under a fixed version or \
-                 a repository is answering for one it does not hold; `kargo update` moves to what \
-                 is published now, and deleting Kargo.lock accepts it at this version.",
+                 Either the artifact was republished under a fixed version, or a repository is \
+                 answering for one it does not hold.",
                 expected.unwrap_or_default(),
                 failures.join("; ")
             ),

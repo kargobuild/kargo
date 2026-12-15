@@ -22,7 +22,7 @@ struct Checkable {
 /// # Errors
 ///
 /// `KargoError::Lockfile` if `Kargo.lock` cannot be read, `KargoError::Io` if
-/// an artifact cannot be hashed, and `KargoError::Checksum` naming every one
+/// an artifact cannot be hashed, and `Integrity::Cached` naming every one
 /// whose digest disagrees.
 pub fn verify_checksums(project_root: &Path) -> miette::Result<()> {
     let lockfile = Lockfile::from_path(&project_root.join("Kargo.lock"))?;
@@ -33,7 +33,7 @@ pub fn verify_checksums(project_root: &Path) -> miette::Result<()> {
     let mismatches = check_all(&checkable)?;
 
     if !mismatches.is_empty() {
-        return Err(kargo_util::errors::KargoError::Checksum {
+        return Err(kargo_util::errors::Integrity::Cached {
             message: format!(
                 "{} checksum mismatch(es) detected:\n{}",
                 mismatches.len(),

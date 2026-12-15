@@ -134,7 +134,7 @@ pub async fn fetch_checksum(version: &KotlinVersion, mirror: Option<&str>) -> mi
 ///
 /// # Errors
 ///
-/// `KargoError::Io` if the file cannot be read, or `KargoError::Checksum` if
+/// `KargoError::Io` if the file cannot be read, or `Integrity::Cached` if
 /// the digests disagree.
 pub fn verify_checksum(file: &Path, expected: &str) -> miette::Result<()> {
     let mut f = std::fs::File::open(file).map_err(kargo_util::errors::KargoError::Io)?;

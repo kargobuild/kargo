@@ -60,7 +60,7 @@ fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> 
 /// # Errors
 ///
 /// `KargoError::Manifest` if the manifest cannot be read, whatever resolution
-/// reports, `KargoError::Checksum` if a cached jar contradicts the digest the
+/// reports, `Integrity::Cached` if a cached jar contradicts the digest the
 /// file being replaced recorded for it, and `KargoError::Lockfile` if the file
 /// cannot be written.
 pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {

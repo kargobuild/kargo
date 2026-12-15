@@ -5,7 +5,7 @@ use std::path::Path;
 use kargo_core::lockfile::{LockedPackage, Lockfile};
 use kargo_core::manifest::Manifest;
 use kargo_maven::cache::LocalCache;
-use kargo_util::errors::KargoError;
+use kargo_util::errors::{Integrity, KargoError};
 
 /// Ensure the lockfile is present and current before a build reads it.
 ///
@@ -18,7 +18,7 @@ use kargo_util::errors::KargoError;
 ///
 /// `KargoError::Manifest` if the manifest cannot be read, `KargoError::Lockfile`
 /// if `Kargo.lock` is in a newer format than this build reads, whatever a
-/// re-resolve reports, and `KargoError::Checksum` if a cached JAR does not
+/// re-resolve reports, and `Integrity::Cached` if a cached JAR does not
 /// match what the lockfile records.
 pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     let lockfile_path = project_dir.join("Kargo.lock");
@@ -161,7 +161,7 @@ fn verify_cached_checksums(project_dir: &Path, lockfile: &kargo_core::lockfile::
                         message: format!("Failed to read cached JAR {key}: {e}"),
                     })?;
                     if actual != expected {
-                        return Err(KargoError::Checksum {
+                        return Err(Integrity::Cached {
                             message: format!(
                                 "Checksum mismatch for {key}\n  \
                                  expected: {expected}\n  \

@@ -8,8 +8,6 @@ mod cli;
 mod commands;
 mod signals;
 
-use kargo_util::errors::{KargoError, EXIT_FAILURE};
-
 #[tokio::main]
 async fn main() {
     // Parsed before logging is set up because `--color` governs both.
@@ -35,7 +33,7 @@ async fn main() {
         // `Debug` is miette's rendering entry point: it prints the message,
         // the diagnostic code, and the help line through the installed handler.
         kargo_util::ui::diagnostic(format!("{report:?}").trim_end());
-        std::process::exit(exit_code(&report));
+        std::process::exit(kargo_util::errors::status_of(&report));
     }
 }
 
@@ -50,12 +48,4 @@ fn install_error_handler() {
     let _ = miette::set_hook(Box::new(move |_| {
         Box::new(miette::MietteHandlerOpts::new().color(color).unicode(unicode).build())
     }));
-}
-
-// Anything that is not a `KargoError` -- a `miette!` bail, a foreign error with
-// no conversion -- exits `EXIT_FAILURE`.
-fn exit_code(report: &miette::Report) -> i32 {
-    report
-        .downcast_ref::<KargoError>()
-        .map_or(EXIT_FAILURE, KargoError::exit_code)
 }
