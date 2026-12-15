@@ -118,18 +118,29 @@ async fn audit_against(project_root: &Path, opts: &AuditOptions, osv_url: &str) 
     for line in render_report(&all_findings, dep_count) {
         ui::data(&line);
     }
+    // Marked, and shown even when quiet: in a CI log nothing else would say
+    // that the command was never asked to judge what it printed.
+    let Some(threshold) = opts.fail_on.as_deref() else {
+        ui::status_warn(
+            "Audit",
+            &format!(
+                "{dep_count} dependencies {} in {took}; no --fail-on, so the findings above did not fail it",
+                scanned.origin
+            ),
+        );
+        return Ok(());
+    };
+
     ui::status(
         "Audit",
         &format!("{dep_count} dependencies {} in {took}", scanned.origin),
     );
 
-    if let Some(ref threshold) = opts.fail_on {
-        if exceeds_threshold(&all_findings, threshold) {
-            return Err(kargo_util::errors::KargoError::Resolution {
-                message: format!("audit found vulnerabilities at or above `{threshold}` severity"),
-            }
-            .into());
+    if exceeds_threshold(&all_findings, threshold) {
+        return Err(kargo_util::errors::KargoError::Resolution {
+            message: format!("audit found vulnerabilities at or above `{threshold}` severity"),
         }
+        .into());
     }
 
     Ok(())
@@ -280,7 +291,11 @@ fn severity_rank(severity: &str) -> u8 {
         "critical" => 4,
         "high" => 3,
         "moderate" | "medium" => 2,
-        "low" => 1,
+        // An unscored advisory is still an advisory, and `--fail-on low` is the
+        // gate that means anything at all.
+        "low" | "unknown" => 1,
+        // Not a severity: every finding is at or above it, so a misspelled
+        // threshold fails loudly rather than gating nothing.
         _ => 0,
     }
 }
@@ -435,6 +450,40 @@ lib = \"com.example:lib:1.0.0\"
     }
 
     #[tokio::test]
+    async fn a_finding_with_no_threshold_is_reported_and_passes() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        locked_project(tmp.path());
+        let server = osv_answering(
+            r#"{"vulns":[{"id":"GHSA-xxxx","summary":"a problem","severity":[{"type":"CVSS_V3","score":"9.8"}]}]}"#,
+        )
+        .await;
+
+        audit_against(tmp.path(), &AuditOptions::default(), &batch_url(&server))
+            .await
+            .expect("a scan the command was given no gate for reports and succeeds");
+    }
+
+    #[tokio::test]
+    async fn an_unscored_finding_fails_the_lowest_gate() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        locked_project(tmp.path());
+        let server = osv_answering(r#"{"vulns":[{"id":"GHSA-unscored","summary":"no score"}]}"#).await;
+        let opts = AuditOptions {
+            fail_on: Some("low".into()),
+            ignore: Vec::new(),
+        };
+
+        let err = audit_against(tmp.path(), &opts, &batch_url(&server))
+            .await
+            .expect_err("`--fail-on low` is the gate that means anything at all");
+
+        assert!(
+            err.to_string().contains("at or above `low`"),
+            "and it has to say which gate was crossed: {err}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_finding_below_the_threshold_is_reported_and_passes() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         locked_project(tmp.path());
@@ -525,7 +574,15 @@ kotlin = \"2.3.0\"
         assert!(severity_rank("critical") > severity_rank("high"));
         assert!(severity_rank("high") > severity_rank("moderate"));
         assert!(severity_rank("moderate") > severity_rank("low"));
-        assert!(severity_rank("low") > severity_rank("unknown"));
+        assert_eq!(
+            severity_rank("unknown"),
+            severity_rank("low"),
+            "an advisory OSV has not scored still has to meet the gate that means anything at all"
+        );
+        assert!(
+            severity_rank("low") > severity_rank("catastrophic"),
+            "a word that is not a severity ranks below every finding, so a misspelled threshold              fails rather than gating nothing"
+        );
         assert_eq!(
             severity_rank("medium"),
             severity_rank("moderate"),
