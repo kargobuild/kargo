@@ -158,7 +158,7 @@ struct Graph {
 /// module metadata, a build asks no repository at all, and the two can name
 /// different artifacts for one dependency with nothing in the manifest changed.
 async fn what_the_build_uses(project: &Project<'_>) -> miette::Result<Graph> {
-    if let Some(lockfile) = project.lockfile.filter(|_| current(project)) {
+    if let Some(lockfile) = project.lockfile.filter(|lockfile| current(project, lockfile)) {
         return Ok(Graph {
             artifacts: lockfile.dependencies().map(scanned_from_package).collect(),
             origin: "locked",
@@ -186,8 +186,8 @@ async fn what_the_build_uses(project: &Project<'_>) -> miette::Result<Graph> {
 // A lockfile a build would resolve over is not what a build uses, and the
 // reasons it would -- a changed declaration, a target added, a jar missing from
 // the cache -- are the setup check's to know rather than this command's.
-fn current(project: &Project<'_>) -> bool {
-    crate::ops_setup::lockfile_is_current(project.root, project.manifest).unwrap_or(false)
+fn current(project: &Project<'_>, lockfile: &Lockfile) -> bool {
+    crate::ops_setup::lockfile_is_current(project.root, project.manifest, lockfile)
 }
 
 fn scanned_from_package(pkg: &kargo_core::lockfile::LockedPackage) -> Scanned {

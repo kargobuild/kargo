@@ -44,22 +44,16 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     Ok(())
 }
 
-/// Whether a build would read `Kargo.lock` as it stands, rather than resolving
-/// over it.
+/// Whether a build would read this lockfile as it stands, rather than
+/// resolving over it.
 ///
 /// The same question [`ensure_lockfile`] asks itself, asked by `kargo audit`:
 /// a scan of the lockfile is a scan of what a build will compile against only
-/// while that is true.
-///
-/// # Errors
-///
-/// `KargoError::Lockfile` when the file was written by a newer Kargo, which is
-/// not an answer to this question in either direction.
-pub fn lockfile_is_current(project_dir: &Path, manifest: &Manifest) -> miette::Result<bool> {
-    if declares_no_dependencies(manifest) {
-        return Ok(true);
-    }
-    Ok(!needs_resolve(project_dir, manifest, &project_dir.join("Kargo.lock"))?)
+/// while that is true. Of the `Lockfile` the caller holds rather than of the
+/// path, so the answer is about the snapshot the caller goes on to use -- a
+/// `fetch` running beside it can replace the file between the two.
+pub fn lockfile_is_current(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile) -> bool {
+    declares_no_dependencies(manifest) || covers_the_build(project_dir, manifest, lockfile)
 }
 
 // Every section resolution reads, `[target.<name>.dependencies]` included: a
@@ -85,26 +79,31 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
         return Ok(true);
     };
 
+    Ok(!covers_the_build(project_dir, manifest, &lockfile))
+}
+
+// Whether this lockfile answers for everything a build of this manifest needs.
+fn covers_the_build(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile) -> bool {
     let declared = crate::ops_fetch::collect_declared_deps(manifest);
     if !lockfile.is_up_to_date(&declared) {
-        return Ok(true);
+        return false;
     }
 
     // Matching versions are not enough once targets are in play: a target
     // added since the lockfile was written has no variant recorded for it, and
     // the per-platform artifacts it needs were never resolved.
     if !lockfile.covers_targets(&kargo_resolver::resolver::target_names(manifest)) {
-        return Ok(true);
+        return false;
     }
     if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
-        return Ok(true);
+        return false;
     }
 
     // An accurate lockfile is still not enough: the build compiles against
     // the JARs themselves, so one missing from the cache means resolving
     // again to fetch it.
     let cache = LocalCache::shared(project_dir);
-    Ok(lockfile.package.iter().any(|pkg| is_missing_from_cache(pkg, &cache)))
+    !lockfile.package.iter().any(|pkg| is_missing_from_cache(pkg, &cache))
 }
 
 // Four scopes are exempt, on one rule: a JAR the build itself never opens is
