@@ -41,6 +41,20 @@ pub enum Integrity {
         message: String,
     },
 
+    /// A release archive did not match the digest the release itself publishes
+    /// for it. Distinct from [`Served`](Integrity::Served): nothing local
+    /// recorded these bytes, so the question is whether the host served what it
+    /// says it holds, and there is no lockfile entry to move or accept.
+    #[error("{message}")]
+    #[diagnostic(
+        code(kargo::release_asset),
+        help("Nothing was installed. Retry first -- a transfer that ended early fails this check too -- and if it keeps failing, the release was replaced under its own tag: name a version that was not")
+    )]
+    Release {
+        /// What was fetched, what it hashed to, and what the release says.
+        message: String,
+    },
+
     /// A self-update download could not be verified against the checksums the
     /// release publishes. The file is a binary about to replace the running
     /// one, so the only safe move is not to install it.
