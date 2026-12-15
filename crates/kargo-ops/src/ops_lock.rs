@@ -1,6 +1,6 @@
 //! Operation: resolve all dependencies and regenerate Kargo.lock.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Instant;
 
@@ -9,9 +9,29 @@ use kargo_core::manifest::Manifest;
 use kargo_maven::cache::LocalCache;
 use kargo_maven::download;
 use kargo_resolver::resolver;
+use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
 use crate::ops_fetch::resolution_to_lockfile_packages;
+
+// A cached jar that contradicts what the file being replaced recorded for the
+// same coordinate: `lock` downloads nothing, so it cannot repair the cache and
+// must not record the bytes as correct either -- doing that is how a corrupted
+// jar acquires a digest of its own and verifies ever after.
+fn contradiction(baseline: &BTreeMap<String, String>, key: &str, hash: &str) -> Option<KargoError> {
+    let expected = baseline.get(key).filter(|digest| !digest.is_empty())?;
+    if expected == hash {
+        return None;
+    }
+
+    Some(KargoError::Checksum {
+        message: format!(
+            "Checksum mismatch for {key}\n  \
+             expected: {expected}\n  \
+             actual:   {hash}",
+        ),
+    })
+}
 
 // `lock` downloads nothing, so an artifact the cache does not hold is locked
 // without a checksum rather than fetched for one. Hashing is CPU-bound and
@@ -61,7 +81,9 @@ fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> 
 /// # Errors
 ///
 /// `KargoError::Manifest` if the manifest cannot be read, whatever resolution
-/// reports, and `KargoError::Lockfile` if the file cannot be written.
+/// reports, `KargoError::Checksum` if a cached jar contradicts the digest the
+/// file being replaced recorded for it, and `KargoError::Lockfile` if the file
+/// cannot be written.
 pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     use kargo_util::ui::{spinner, status};
 
@@ -70,6 +92,7 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     let manifest = Manifest::from_path(&manifest_path)?;
     let repos = resolver::build_repos(&manifest);
     let cache = LocalCache::shared(project_root);
+    let lockfile_path = project_root.join("Kargo.lock");
 
     let sp = spinner("Resolving dependencies...");
     let client = download::build_client()?;
@@ -98,7 +121,17 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
         ui::diagnostic(result.conflicts.to_string().trim_end());
     }
 
+    // Against what the file being replaced recorded, whether or not this Kargo
+    // may read its graph: a digest means the same thing whatever wrote it, and
+    // `lock` is the way out of a refused lockfile, so it is also where a
+    // corrupted cache would otherwise be written down as correct.
     let checksums = cached_checksums(&result, &cache);
+    let baseline = kargo_core::lockfile::checksums(&lockfile_path);
+    for (key, hash) in &checksums {
+        if let Some(mismatch) = contradiction(&baseline, key, hash) {
+            return Err(mismatch.into());
+        }
+    }
 
     let sources = crate::ops_fetch::previous_sources(existing.as_ref());
     let mut lock_packages = resolution_to_lockfile_packages(&result, &checksums, &sources);
@@ -115,7 +148,6 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     }));
 
     let lockfile = Lockfile::generate(lock_packages, resolver::target_names(&manifest));
-    let lockfile_path = project_root.join("Kargo.lock");
     lockfile.write_to(&lockfile_path)?;
 
     status(
@@ -128,4 +160,52 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIGEST: &str = "8c25c1bf85d4c0d9c0ea0b1a1c60fcca0b7cdbd9ea4f2b0bf1e7eb0ee2d4b40a";
+
+    fn baseline(digest: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([("com.example:lib:1.0.0".to_string(), digest.to_string())])
+    }
+
+    #[test]
+    fn a_cached_jar_matching_the_baseline_is_recorded() {
+        assert!(
+            contradiction(&baseline(DIGEST), "com.example:lib:1.0.0", DIGEST).is_none(),
+            "the cache agrees with the file being replaced, which is the whole point of keeping it"
+        );
+    }
+
+    #[test]
+    fn a_cached_jar_contradicting_the_baseline_stops_the_command() {
+        let err = contradiction(&baseline(DIGEST), "com.example:lib:1.0.0", "deadbeef")
+            .expect("lock downloads nothing, so it cannot repair this and must not record it");
+        let rendered = format!("{err:?}");
+
+        assert!(
+            rendered.contains("com.example:lib:1.0.0") && rendered.contains(DIGEST),
+            "the message names the artifact and what was expected of it: {rendered}"
+        );
+    }
+
+    #[test]
+    fn a_coordinate_the_baseline_does_not_name_is_recorded() {
+        assert!(
+            contradiction(&baseline(DIGEST), "com.example:other:2.0.0", "deadbeef").is_none(),
+            "a resolution that moved to another version has nothing to contradict: that is a \
+             first record for those bytes, not a mismatch"
+        );
+    }
+
+    #[test]
+    fn an_empty_baseline_entry_contradicts_nothing() {
+        assert!(
+            contradiction(&baseline(""), "com.example:lib:1.0.0", "deadbeef").is_none(),
+            "a package locked without a digest is one whose repository published none"
+        );
+    }
 }

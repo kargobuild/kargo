@@ -5,7 +5,7 @@
 //! is deleted and re-downloaded rather than trusted.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kargo_core::lockfile::Lockfile;
 use kargo_maven::cache::LocalCache;
@@ -16,12 +16,25 @@ pub(super) fn coord_key(artifact: &ResolvedArtifact) -> String {
     format!("{}:{}:{}", artifact.group, artifact.artifact, artifact.version)
 }
 
+/// The digests this fetch verifies cached jars against, and records where it
+/// finds none.
+///
+/// A readable lockfile is the baseline. Where there is none, the file itself is
+/// still read for its digests: one a newer Kargo wrote is refused as a graph,
+/// but a coordinate and a digest mean the same thing whatever wrote them, and
+/// taking the file as silent would let the cache become its own baseline --
+/// a corrupted jar hashed, recorded as correct, and verified ever after against
+/// the record it produced.
+pub(super) fn baseline(lockfile: Option<&Lockfile>, path: &Path) -> HashMap<String, String> {
+    match lockfile {
+        Some(lockfile) => locked_checksums(lockfile),
+        None => kargo_core::lockfile::checksums(path).into_iter().collect(),
+    }
+}
+
 /// The checksums a previous resolution recorded, which this one verifies
 /// cached jars against.
-pub(super) fn locked_checksums(lockfile: Option<&Lockfile>) -> HashMap<String, String> {
-    let Some(lockfile) = lockfile else {
-        return HashMap::new();
-    };
+pub(super) fn locked_checksums(lockfile: &Lockfile) -> HashMap<String, String> {
     lockfile
         .package
         .iter()
@@ -158,8 +171,41 @@ mod tests {
     }
 
     #[test]
-    fn locked_checksums_are_empty_without_a_lockfile() {
-        assert!(locked_checksums(None).is_empty());
+    fn the_baseline_is_empty_without_a_lockfile() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+
+        assert!(
+            baseline(None, &tmp.path().join("Kargo.lock")).is_empty(),
+            "a first resolution has nothing to verify against, and nothing to pretend otherwise"
+        );
+    }
+
+    /// A lockfile a newer Kargo wrote is refused as a graph, which is what
+    /// leaves `lockfile` `None` here. Its digests are still the baseline: the
+    /// alternative is hashing whatever is cached and recording that, which
+    /// cannot fail and so cannot catch anything.
+    #[test]
+    fn the_baseline_falls_back_to_the_digests_of_a_file_this_kargo_will_not_read() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let path = tmp.path().join("Kargo.lock");
+        std::fs::write(
+            &path,
+            "kargo-version = \"99.0.0\"
+
+[[package]]
+name = \"guava\"
+group = \"com.google.guava\"
+             version = \"33.0.0\"
+checksum = \"deadbeef\"
+",
+        )
+        .expect("the temp dir is writable");
+
+        assert_eq!(
+            baseline(None, &path).get("com.google.guava:guava:33.0.0"),
+            Some(&"deadbeef".to_string()),
+            "a coordinate and a digest mean the same thing whatever wrote them"
+        );
     }
 
     #[test]
@@ -194,7 +240,7 @@ mod tests {
             ],
         };
 
-        let locked = locked_checksums(Some(&lockfile));
+        let locked = locked_checksums(&lockfile);
 
         assert_eq!(
             locked.get("com.google.guava:guava:33.0.0"),

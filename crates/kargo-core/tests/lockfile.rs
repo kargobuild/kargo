@@ -458,7 +458,8 @@ fn lock_written_by(version: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
     let path = tmp.path().join("Kargo.lock");
     let text = format!(
-        "kargo-version = \"{version}\"\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n"
+        "kargo-version = \"{version}\"\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\n\
+         version = \"1.0.0\"\nchecksum = \"deadbeef\"\n"
     );
     std::fs::write(&path, text).expect("the temp dir is writable");
     (tmp, path)
@@ -517,6 +518,44 @@ fn a_lockfile_from_a_newer_kargo_is_refused() {
         rendered.contains(&newer) && rendered.contains("kargo self update"),
         "the message has to name the version that wrote it and the way out: {rendered}"
     );
+}
+
+#[test]
+fn the_digests_of_a_refused_lockfile_are_still_readable() {
+    let (_tmp, path) = lock_written_by("99.0.0");
+
+    kargo_core::lockfile::supported(&path).expect_err("its graph is refused");
+
+    assert_eq!(
+        kargo_core::lockfile::checksums(&path).get("com.example:lib:1.0.0"),
+        Some(&"deadbeef".to_string()),
+        "a coordinate and a digest mean the same thing whatever wrote them, and this is the only \
+         thing left that can tell a corrupted cache from a correct one"
+    );
+}
+
+#[test]
+fn the_digests_of_a_file_that_records_none_are_empty() {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let path = tmp.path().join("Kargo.lock");
+    std::fs::write(
+        &path,
+        "[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\nchecksum = \"\"\n",
+    )
+    .expect("the temp dir is writable");
+
+    assert!(
+        kargo_core::lockfile::checksums(&path).is_empty(),
+        "a package whose repository published no digest records none, and an empty string is not \
+         a digest to verify against"
+    );
+}
+
+#[test]
+fn the_digests_of_a_file_that_is_not_there_are_empty() {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+
+    assert!(kargo_core::lockfile::checksums(&tmp.path().join("Kargo.lock")).is_empty());
 }
 
 /// The version decision has to be made about the bytes that are parsed, not

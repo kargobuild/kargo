@@ -85,6 +85,7 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
     let manifest = Manifest::from_path(&project_root.join("Kargo.toml"))?;
     let repos = resolver::build_repos(&manifest);
     let cache = LocalCache::shared(project_root);
+    let lockfile_path = project_root.join("Kargo.lock");
     let existing_lock = crate::load_lockfile(project_root);
 
     let client = download::build_client()?;
@@ -101,7 +102,8 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
     )
     .await?;
 
-    let (to_download, verified) = selected(&result, &cache, existing_lock.as_ref(), opts.scope);
+    let baseline = cached::baseline(existing_lock.as_ref(), &lockfile_path);
+    let (to_download, verified) = selected(&result, &cache, &baseline, opts.scope);
     let downloaded = download(
         &fetching::Request {
             artifacts: to_download,
@@ -164,16 +166,18 @@ struct Tools {
 
 // Both answers come out of one survey, which is why they are returned together:
 // the corrupted jars it deleted are also jars to download, and the checksums it
-// kept are what the lockfile records for the rest.
+// kept are what the lockfile records for the rest. The baseline is the caller's
+// to establish, because verifying against one and creating one are different
+// acts, and an artifact absent from it is having its first digest recorded.
 fn selected<'a>(
     result: &'a ResolutionResult,
     cache: &LocalCache,
-    existing: Option<&Lockfile>,
+    baseline: &HashMap<String, String>,
     scope: Scope,
 ) -> (Vec<&'a resolver::ResolvedArtifact>, cached::Verified<'a>) {
     let survey = cached::survey(result, cache);
     let mut to_download = survey.missing.clone();
-    let verified = survey.verify(&cached::locked_checksums(existing));
+    let verified = survey.verify(baseline);
     to_download.extend(verified.corrupted.iter().copied());
     to_download.retain(|artifact| scope.wants(&artifact.scope));
     (to_download, verified)
