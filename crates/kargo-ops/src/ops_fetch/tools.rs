@@ -102,7 +102,7 @@ pub(super) async fn provision(request: &Request<'_>) -> miette::Result<Provision
     let mut sources = HashMap::new();
     if needs_launcher(request.result) {
         let coord = (JUNIT_PLATFORM_GROUP, JUNIT_PLATFORM_STANDALONE, JUNIT_PLATFORM_VERSION);
-        let locked = request.baseline.get(&coord_key(coord)).map(String::as_str);
+        let locked = super::cached::recorded_digest(request.baseline, &coord_key(coord));
         if let Some(provisioned) = plugins::provision_maven_jar(request.cache, request.repos, coord, locked).await? {
             if let Some(source) = provisioned.source {
                 sources.insert(coord_key(coord), source);
@@ -150,7 +150,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> miette::Result<Vec<ResolvedPac
             // it is not this function's to decide, so a contradiction is
             // reported rather than repaired.
             if let Some((jar, hash)) = cached.as_ref() {
-                if let Some(refusal) = super::cached::contradiction(record.baseline.get(&key), &key, hash, jar) {
+                if let Some(refusal) = super::cached::contradiction(record.baseline, &key, hash, jar) {
                     return Err(refusal.into());
                 }
             }

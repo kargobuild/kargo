@@ -107,7 +107,7 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     let hashed = cached_checksums(&result, &cache);
     let baseline = kargo_core::lockfile::checksums(&lockfile_path);
     for (key, (jar, hash)) in &hashed {
-        if let Some(mismatch) = crate::ops_fetch::contradiction(baseline.get(key), key, hash, jar) {
+        if let Some(mismatch) = crate::ops_fetch::contradiction(&baseline, key, hash, jar) {
             return Err(mismatch.into());
         }
     }

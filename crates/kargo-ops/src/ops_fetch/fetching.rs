@@ -62,7 +62,7 @@ pub(super) async fn download_all(request: &Request<'_>, verbose: bool) -> miette
         let client = request.client.clone();
         let cache = request.cache.clone();
         let permit = semaphore.clone();
-        let expected = request.expected.get(&key).cloned();
+        let expected = super::cached::recorded_digest(request.expected, &key).map(str::to_owned);
 
         tasks.spawn(async move {
             let _permit = permit.acquire().await;

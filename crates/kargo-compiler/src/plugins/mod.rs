@@ -168,11 +168,16 @@ pub struct Provisioned {
 /// scope, and `source` is one of the two fields that recording it exists to
 /// fill in.
 ///
+/// `expected` is the digest the project already records for this jar, which
+/// the bytes are checked against before they reach the cache. An empty string
+/// is no digest, the way a lockfile's own readers take it.
+///
 /// # Errors
 ///
-/// `KargoError::Network` if a repository could not be reached, or
-/// `KargoError::Io` if the jar arrived but cannot be cached. A jar no
-/// repository has is `Ok(None)` and a warning.
+/// `KargoError::Checksum` if every repository that has the jar served
+/// something other than `expected`, `KargoError::Network` if a repository
+/// could not be reached, or `KargoError::Io` if the jar arrived but cannot be
+/// cached. A jar no repository has is `Ok(None)` and a warning.
 pub async fn provision_maven_jar(
     cache: &LocalCache,
     repos: &[Repository],
@@ -180,6 +185,7 @@ pub async fn provision_maven_jar(
     expected: Option<&str>,
 ) -> miette::Result<Option<Provisioned>> {
     let (group, artifact, version) = coord;
+    let expected = expected.filter(|digest| !digest.is_empty());
     if let Some(path) = cache.get_jar(group, artifact, version, None) {
         return Ok(Some(Provisioned { path, source: None }));
     }
