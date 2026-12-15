@@ -161,6 +161,26 @@ fails on an airplane and flakes in CI.
 `kargo audit` is the exception: it queries OSV live, so its tests cover request
 construction and response parsing rather than end-to-end behavior.
 
+### Tests that drive the binary
+
+A CLI test runs the real `kargo`, and the real `kargo` does more than its name
+suggests: `kargo new` installs a Kotlin toolchain, installs a JDK and resolves a
+lockfile. Run with the inherited environment, those tests spend and rewrite
+whoever's `~/.kargo` is there — 474 MB and 44 seconds into a cold one, invisible
+against a warm one — and what they exercise then depends on what that directory
+already held.
+
+So every target outside the end-to-end tier drives the binary through
+`crates/kargo-cli/tests/support/sandbox.rs`, which points `KARGO_HOME`, the home
+directory and the Android SDK into the test's own temporary directory and passes
+`--offline`. Two targets build their own command because they assert on
+directories they relocate themselves: `cli_self`, where `KARGO_HOME` has to be
+the directory `self clean` empties, and `cli_completions`, which redirects the
+shell directories an install writes into. Both pass `--offline` too.
+
+What the scaffold writes is what these tests assert. What a repository answers
+belongs to the tier below.
+
 ## End-to-end runs
 
 The end-to-end tier is the exception to the network rule, and the only one:

@@ -3,21 +3,22 @@
 //! `kargo new` is the probe because it is the one command that needs neither a
 //! manifest nor the network, and it prints exactly one status line.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
 /// Raw ANSI introducer. Its presence in a stream means colour was emitted.
 const ESC: &str = "\u{1b}[";
 
-#[allow(deprecated)]
-fn kargo_cmd() -> Command {
-    Command::cargo_bin("kargo").unwrap()
-}
+#[path = "support/sandbox.rs"]
+mod sandbox;
+
+use sandbox::kargo;
 
 #[test]
 fn help_lists_the_output_flags() {
-    kargo_cmd()
+    let tmp = TempDir::new().unwrap();
+
+    kargo(tmp.path())
         .args(["--help"])
         .assert()
         .success()
@@ -29,8 +30,7 @@ fn help_lists_the_output_flags() {
 fn status_output_goes_to_stderr() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "stream-split"])
         .assert()
         .success()
@@ -42,8 +42,7 @@ fn status_output_goes_to_stderr() {
 fn quiet_suppresses_status_but_still_does_the_work() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "quiet-app", "--quiet"])
         .assert()
         .success()
@@ -59,8 +58,7 @@ fn quiet_suppresses_status_but_still_does_the_work() {
 fn quiet_conflicts_with_verbose() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "conflicting", "--quiet", "--verbose"])
         .assert()
         .failure()
@@ -71,8 +69,7 @@ fn quiet_conflicts_with_verbose() {
 fn color_never_emits_no_escape_codes() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "no-color", "--color", "never"])
         .assert()
         .success()
@@ -83,8 +80,7 @@ fn color_never_emits_no_escape_codes() {
 fn color_always_emits_escape_codes_even_when_piped() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "forced-color", "--color", "always"])
         .assert()
         .success()
@@ -95,8 +91,7 @@ fn color_always_emits_escape_codes_even_when_piped() {
 fn color_defaults_to_off_when_not_a_terminal() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "piped"])
         .assert()
         .success()
@@ -109,8 +104,7 @@ fn color_defaults_to_off_when_not_a_terminal() {
 fn glyphs_fall_back_to_ascii_when_piped() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "ascii-glyph"])
         .assert()
         .success()
@@ -120,7 +114,9 @@ fn glyphs_fall_back_to_ascii_when_piped() {
 /// `-q` governs status chatter, not the report a command exists to produce.
 #[test]
 fn quiet_keeps_pipeable_output() {
-    kargo_cmd()
+    let tmp = TempDir::new().unwrap();
+
+    kargo(tmp.path())
         .args(["self", "info", "--quiet"])
         .assert()
         .success()
@@ -130,7 +126,9 @@ fn quiet_keeps_pipeable_output() {
 
 #[test]
 fn reports_go_to_stdout_not_stderr() {
-    kargo_cmd()
+    let tmp = TempDir::new().unwrap();
+
+    kargo(tmp.path())
         .args(["self", "info"])
         .assert()
         .success()
@@ -140,7 +138,9 @@ fn reports_go_to_stdout_not_stderr() {
 
 #[test]
 fn quiet_still_shows_warnings() {
-    kargo_cmd()
+    let tmp = TempDir::new().unwrap();
+
+    kargo(tmp.path())
         .args(["cache", "push", "--quiet"])
         .assert()
         .success()
@@ -155,9 +155,8 @@ fn quiet_still_shows_warnings() {
 fn fetch_accepts_offline() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
+    kargo(tmp.path())
         .args(["fetch", "--offline"])
-        .current_dir(tmp.path())
         .assert()
         .stderr(predicate::str::contains("unexpected argument").not());
 }

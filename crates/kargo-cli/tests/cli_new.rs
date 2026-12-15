@@ -1,31 +1,34 @@
-//! `kargo new` and `kargo init` end to end: every template produces a parseable manifest.
+//! `kargo new` and `kargo init` end to end: every template produces a parseable
+//! manifest.
+//!
+//! Offline, so what the scaffold writes is all this can claim. What `new` then
+//! resolves belongs to `e2e_templates`, which scaffolds against the real
+//! repositories and builds the result.
 
-use assert_cmd::Command;
 use kargo_core::defaults::{DEFAULT_JAVA_TARGET, DEFAULT_KOTLIN_VERSION};
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-#[allow(deprecated)]
-fn kargo_cmd() -> Command {
-    Command::cargo_bin("kargo").unwrap()
-}
+#[path = "support/sandbox.rs"]
+mod sandbox;
+
+use sandbox::kargo;
 
 #[test]
 fn new_jvm_project() {
     let tmp = TempDir::new().unwrap();
     let project_name = "test-jvm-app";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", project_name])
         .assert()
         .success()
         .stderr(predicate::str::contains("Created jvm project `test-jvm-app`"));
 
-    // One scaffold, three claims about it: `kargo new` resolves a lockfile, so
-    // scaffolding once per claim would multiply the slowest part of the test.
+    // One scaffold, three claims about it: running the binary is the slow part
+    // of the test, so scaffolding once per claim would multiply it.
     let project_dir = tmp.path().join(project_name);
     assert_jvm_layout(&project_dir);
     assert_jvm_manifest(&project_dir, project_name);
@@ -94,8 +97,7 @@ fn new_kmp_project() {
     let tmp = TempDir::new().unwrap();
     let project_name = "test-kmp-app";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", project_name, "--template", "kmp"])
         .assert()
         .success();
@@ -122,8 +124,7 @@ fn new_cmp_project() {
     let tmp = TempDir::new().unwrap();
     let project_name = "test-cmp-app";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", project_name, "--template", "cmp"])
         .assert()
         .success();
@@ -153,8 +154,7 @@ fn new_android_project() {
     let tmp = TempDir::new().unwrap();
     let project_name = "test-android-app";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", project_name, "--template", "android"])
         .assert()
         .success();
@@ -191,8 +191,7 @@ fn new_lib_project() {
     let tmp = TempDir::new().unwrap();
     let project_name = "test-lib";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", project_name, "--template", "lib"])
         .assert()
         .success();
@@ -215,19 +214,14 @@ fn new_existing_directory_fails() {
     let project_name = "already-exists";
     fs::create_dir(tmp.path().join(project_name)).unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
-        .args(["new", project_name])
-        .assert()
-        .failure();
+    kargo(tmp.path()).args(["new", project_name]).assert().failure();
 }
 
 #[test]
 fn new_unknown_template_fails() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["new", "bad-tmpl", "--template", "nonexistent"])
         .assert()
         .failure();
@@ -238,11 +232,7 @@ fn new_gitignore_contains_required_entries() {
     let tmp = TempDir::new().unwrap();
     let project_name = "gitignore-test";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
-        .args(["new", project_name])
-        .assert()
-        .success();
+    kargo(tmp.path()).args(["new", project_name]).assert().success();
 
     let gitignore = fs::read_to_string(tmp.path().join(project_name).join(".gitignore")).unwrap();
     assert!(gitignore.contains("build/"));
@@ -255,11 +245,7 @@ fn new_manifest_is_parseable() {
     let tmp = TempDir::new().unwrap();
     let project_name = "parseable-test";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
-        .args(["new", project_name])
-        .assert()
-        .success();
+    kargo(tmp.path()).args(["new", project_name]).assert().success();
 
     let manifest_content = fs::read_to_string(tmp.path().join(project_name).join("Kargo.toml")).unwrap();
     let manifest = kargo_core::manifest::Manifest::parse_toml(&manifest_content);
@@ -274,7 +260,7 @@ fn init_creates_only_core_files() {
     fs::create_dir_all(project_dir.join("src/main/kotlin")).unwrap();
     fs::write(project_dir.join("src/main/kotlin/App.kt"), "fun main() {}").unwrap();
 
-    kargo_cmd()
+    kargo(tmp.path())
         .current_dir(&project_dir)
         .args(["init", "--template", "kmp"])
         .assert()
@@ -306,7 +292,11 @@ fn init_does_not_overwrite_existing_files() {
     fs::create_dir(&project_dir).unwrap();
     fs::write(project_dir.join(".gitignore"), "my-custom-ignores\n").unwrap();
 
-    kargo_cmd().current_dir(&project_dir).args(["init"]).assert().success();
+    kargo(tmp.path())
+        .current_dir(&project_dir)
+        .args(["init"])
+        .assert()
+        .success();
 
     let gitignore = fs::read_to_string(project_dir.join(".gitignore")).unwrap();
     assert_eq!(
@@ -322,8 +312,7 @@ fn all_templates_produce_parseable_manifests() {
         let tmp = TempDir::new().unwrap();
         let project_name = format!("parse-{}", template);
 
-        kargo_cmd()
-            .current_dir(tmp.path())
+        kargo(tmp.path())
             .args(["new", &project_name, "--template", template])
             .assert()
             .success();
@@ -343,8 +332,7 @@ fn all_templates_produce_parseable_manifests() {
 fn new_without_a_name_says_what_it_needs_when_there_is_no_terminal() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .arg("new")
         .assert()
         .failure()

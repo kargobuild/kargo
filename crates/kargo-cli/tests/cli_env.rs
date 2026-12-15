@@ -1,21 +1,19 @@
 //! `kargo env` end to end: values are masked by default and shown only under `--reveal`.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
-#[allow(deprecated)]
-fn kargo_cmd() -> Command {
-    Command::cargo_bin("kargo").unwrap()
-}
+#[path = "support/sandbox.rs"]
+mod sandbox;
+
+use sandbox::kargo;
 
 #[test]
 fn env_without_manifest_fails() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["env"])
         .assert()
         .failure()
@@ -27,13 +25,9 @@ fn env_empty_project_shows_no_entries() {
     let tmp = TempDir::new().unwrap();
     let project_name = "env-test";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
-        .args(["new", project_name])
-        .assert()
-        .success();
+    kargo(tmp.path()).args(["new", project_name]).assert().success();
 
-    kargo_cmd()
+    kargo(tmp.path())
         .current_dir(tmp.path().join(project_name))
         .args(["env"])
         .assert()
@@ -46,11 +40,7 @@ fn env_shows_entries_masked() {
     let tmp = TempDir::new().unwrap();
     let project_name = "env-masked";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
-        .args(["new", project_name])
-        .assert()
-        .success();
+    kargo(tmp.path()).args(["new", project_name]).assert().success();
 
     let project_dir = tmp.path().join(project_name);
     fs::write(
@@ -59,7 +49,7 @@ fn env_shows_entries_masked() {
     )
     .unwrap();
 
-    kargo_cmd()
+    kargo(tmp.path())
         .current_dir(&project_dir)
         .args(["env"])
         .assert()
@@ -76,16 +66,12 @@ fn env_reveal_shows_values() {
     let tmp = TempDir::new().unwrap();
     let project_name = "env-reveal";
 
-    kargo_cmd()
-        .current_dir(tmp.path())
-        .args(["new", project_name])
-        .assert()
-        .success();
+    kargo(tmp.path()).args(["new", project_name]).assert().success();
 
     let project_dir = tmp.path().join(project_name);
     fs::write(project_dir.join(".kargo.env"), "MAVEN_TOKEN=abc123\n").unwrap();
 
-    kargo_cmd()
+    kargo(tmp.path())
         .current_dir(&project_dir)
         .args(["env", "--reveal"])
         .assert()

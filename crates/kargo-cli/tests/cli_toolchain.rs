@@ -1,33 +1,48 @@
 //! `kargo toolchain` end to end: list, path, install and remove, the JDK flags included.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
+use tempfile::TempDir;
 
-#[allow(deprecated)]
-fn kargo() -> Command {
-    Command::cargo_bin("kargo").unwrap()
+#[path = "support/sandbox.rs"]
+mod sandbox;
+
+use sandbox::kargo;
+
+/// Exit code for `KargoError::Toolchain`.
+const TOOLCHAIN_ERROR: i32 = 6;
+
+fn home() -> TempDir {
+    TempDir::new().expect("a temp dir is available")
 }
 
 #[test]
 fn toolchain_list_runs() {
-    kargo().args(["toolchain", "list"]).assert().success();
+    let home = home();
+
+    kargo(home.path()).args(["toolchain", "list"]).assert().success();
 }
 
+/// Asserted by number because the exit codes are a documented interface, and
+/// deterministic because the sandbox has neither a project nor a default: the
+/// answer used to depend on whether whoever ran the suite had a toolchain
+/// installed.
 #[test]
 fn toolchain_path_without_project_or_default() {
-    // No Kargo.toml and possibly no default toolchain: either answer is fine,
-    // so long as the command does not panic on its way to one.
-    let dir = tempfile::tempdir().unwrap();
-    kargo()
+    let home = home();
+
+    kargo(home.path())
         .args(["toolchain", "path"])
-        .current_dir(dir.path())
         .assert()
-        .code(predicate::in_iter([0, 1]));
+        .code(TOOLCHAIN_ERROR)
+        .stderr(predicate::str::contains("no default toolchain set"))
+        .stderr(predicate::str::contains("kargo toolchain list"));
 }
 
 #[test]
 fn toolchain_install_invalid_version() {
-    kargo()
+    let home = home();
+
+    kargo(home.path())
         .args(["toolchain", "install", "not-a-version"])
         .assert()
         .failure();
@@ -35,41 +50,57 @@ fn toolchain_install_invalid_version() {
 
 #[test]
 fn toolchain_remove_not_installed() {
-    kargo().args(["toolchain", "remove", "99.99.99"]).assert().failure();
+    let home = home();
+
+    kargo(home.path())
+        .args(["toolchain", "remove", "99.99.99"])
+        .assert()
+        .failure();
 }
 
 #[test]
 fn toolchain_install_no_args_fails() {
-    kargo().args(["toolchain", "install"]).assert().failure();
+    let home = home();
+
+    kargo(home.path()).args(["toolchain", "install"]).assert().failure();
 }
 
+/// The bare flag is not a parse error, which is all this asks: offline, the
+/// install refuses before it reaches a vendor, and clap's own refusal reads
+/// differently from Kargo's.
 #[test]
 fn toolchain_install_jdk_flag_accepted() {
-    // Whether a JDK is already installed decides whether this succeeds, which
-    // is why nothing is asserted about the outcome: the point is that the bare
-    // flag is not a parse error.
-    let result = kargo()
+    let home = home();
+
+    kargo(home.path())
         .args(["toolchain", "install", "--jdk"])
-        .timeout(std::time::Duration::from_secs(5))
-        .ok();
-    let _ = result;
+        .assert()
+        .stderr(predicate::str::contains("unexpected argument").not());
 }
 
 #[test]
 fn toolchain_install_jdk_with_version_accepted() {
-    let result = kargo()
+    let home = home();
+
+    kargo(home.path())
         .args(["toolchain", "install", "--jdk", "17"])
-        .timeout(std::time::Duration::from_secs(5))
-        .ok();
-    let _ = result;
+        .assert()
+        .stderr(predicate::str::contains("unexpected argument").not());
 }
 
 #[test]
 fn toolchain_remove_no_args_fails() {
-    kargo().args(["toolchain", "remove"]).assert().failure();
+    let home = home();
+
+    kargo(home.path()).args(["toolchain", "remove"]).assert().failure();
 }
 
 #[test]
 fn toolchain_remove_jdk_not_installed() {
-    kargo().args(["toolchain", "remove", "--jdk", "99"]).assert().failure();
+    let home = home();
+
+    kargo(home.path())
+        .args(["toolchain", "remove", "--jdk", "99"])
+        .assert()
+        .failure();
 }
