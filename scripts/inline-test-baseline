@@ -43,7 +43,8 @@ crates/kargo-ops/src/lib.rs requested_target
 crates/kargo-ops/src/ops_add/edit.rs insert
 crates/kargo-ops/src/ops_add/mod.rs Requested
 crates/kargo-ops/src/ops_add/version.rs advertised_release
-crates/kargo-ops/src/ops_audit.rs severity_rank
+crates/kargo-ops/src/ops_audit/mod.rs severity_rank
+crates/kargo-ops/src/ops_audit/osv.rs cvss_to_severity
 crates/kargo-ops/src/ops_build/annotation_processing.rs ksp1_args
 crates/kargo-ops/src/ops_build/ap_cache.rs ApDecision
 crates/kargo-ops/src/ops_build/backend.rs not_a_candidate

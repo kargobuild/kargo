@@ -5,23 +5,15 @@
 //! a real vulnerability against the wrong dependency.
 
 use kargo_maven::download::build_client;
-use kargo_ops::ops_audit::scan_artifacts;
-use kargo_resolver::resolver::ResolvedArtifact;
+use kargo_ops::ops_audit::{scan_artifacts, Scanned};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
-    ResolvedArtifact {
+fn artifact(group: &str, name: &str, version: &str) -> Scanned {
+    Scanned {
         group: group.into(),
         artifact: name.into(),
         version: version.into(),
-        scope: "compile".into(),
-        packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
-        source: "central".into(),
-        checksum: None,
-        dependencies: vec![],
-        targets: vec![],
-        selection: None,
     }
 }
 

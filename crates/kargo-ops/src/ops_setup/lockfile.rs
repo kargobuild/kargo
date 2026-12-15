@@ -44,6 +44,24 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     Ok(())
 }
 
+/// Whether a build would read `Kargo.lock` as it stands, rather than resolving
+/// over it.
+///
+/// The same question [`ensure_lockfile`] asks itself, asked by `kargo audit`:
+/// a scan of the lockfile is a scan of what a build will compile against only
+/// while that is true.
+///
+/// # Errors
+///
+/// `KargoError::Lockfile` when the file was written by a newer Kargo, which is
+/// not an answer to this question in either direction.
+pub fn lockfile_is_current(project_dir: &Path, manifest: &Manifest) -> miette::Result<bool> {
+    if declares_no_dependencies(manifest) {
+        return Ok(true);
+    }
+    Ok(!needs_resolve(project_dir, manifest, &project_dir.join("Kargo.lock"))?)
+}
+
 // Every section resolution reads, `[target.<name>.dependencies]` included: a
 // project whose only dependency is one target's still has a graph to keep
 // current, and returning early here skipped the whole check for it.

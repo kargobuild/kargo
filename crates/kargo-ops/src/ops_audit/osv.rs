@@ -1,46 +1,14 @@
-//! Operation: scan resolved dependencies for known vulnerabilities via OSV.
+//! Talking to OSV: the wire shapes, the batch request, and what an answer
+//! means.
+//!
+//! Split from the command because the two change for different reasons -- a new
+//! severity field here, a new `--fail-on` there -- and because the command was
+//! at the file-length limit.
 
-use std::path::Path;
-use std::time::Instant;
-
-use kargo_core::manifest::Manifest;
-use kargo_maven::cache::LocalCache;
-use kargo_maven::download;
-use kargo_resolver::resolver;
-use kargo_util::ui;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-/// Options for `kargo audit`.
-#[derive(Default)]
-pub struct AuditOptions {
-    /// Minimum severity to report: "low", "moderate", "high", "critical".
-    pub fail_on: Option<String>,
-    /// CVE IDs to ignore (from `[audit] ignore` in Kargo.toml).
-    pub ignore: Vec<String>,
-}
-
-/// A single vulnerability finding.
-#[derive(Debug, Clone)]
-pub struct Finding {
-    /// The advisory's id, which is also what `[audit] ignore` matches on.
-    pub id: String,
-    /// A one-line description of the vulnerability.
-    pub summary: String,
-    /// How bad the advisory says it is, which `--fail-on` compares against.
-    pub severity: String,
-    /// Maven group id of the affected package.
-    pub group: String,
-    /// Maven artifact id of the affected package.
-    pub artifact: String,
-    /// The version in this project's lockfile.
-    pub version: String,
-    /// The first version that fixes it, where the advisory names one. Absent
-    /// means there is no upgrade to move to yet.
-    pub fixed: Option<String>,
-    /// Where to read the advisory in full.
-    pub url: String,
-}
+use super::{Finding, Scanned};
 
 #[derive(Serialize)]
 struct OsvBatchQuery {
@@ -115,134 +83,13 @@ struct OsvReference {
     url: String,
 }
 
-/// The public OSV batch endpoint `audit` queries.
-pub const OSV_BATCH_URL: &str = "https://api.osv.dev/v1/querybatch";
-const BATCH_SIZE: usize = 1000;
-
-/// Scan all resolved dependencies for known vulnerabilities.
-///
-/// # Errors
-///
-/// `KargoError::Manifest` if the manifest cannot be read, whatever resolution
-/// reports, `KargoError::Network` if OSV cannot be reached, and
-/// `KargoError::Resolution` when a finding is at or above `--fail-on`.
-pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<()> {
-    let started = Instant::now();
-    let manifest_path = project_root.join("Kargo.toml");
-    let manifest = Manifest::from_path(&manifest_path)?;
-    let repos = resolver::build_repos(&manifest);
-    let cache = LocalCache::shared(project_root);
-
-    let existing_lock = crate::read_lockfile(project_root)?;
-
-    let sp = ui::spinner("Resolving dependencies...");
-    let client = download::build_client()?;
-    let result = resolver::resolve(&resolver::Request {
-        manifest: &manifest,
-        repos: &repos,
-        cache: &cache,
-        lockfile: existing_lock.as_ref(),
-        pin_versions: true,
-        client: &client,
-    })
-    .await?;
-    sp.finish_and_clear();
-
-    let dep_count = result.artifacts.len();
-    let sp = ui::spinner(&format!("Scanning {dep_count} dependencies for vulnerabilities..."));
-
-    let all_findings = scan_artifacts(&client, OSV_BATCH_URL, &result.artifacts, &opts.ignore).await?;
-
-    sp.finish_and_clear();
-
-    let took = ui::elapsed(started.elapsed());
-
-    if all_findings.is_empty() {
-        ui::status(
-            "Audit",
-            &format!("{dep_count} dependencies resolved fresh — none vulnerable in {took}"),
-        );
-        return Ok(());
-    }
-
-    // The findings go to stdout for a caller to pipe; the closing line is this
-    // command's own, on stderr, and carries the duration like every other. The
-    // count of findings is in the report, so this line carries the scan's size.
-    for line in render_report(&all_findings, dep_count) {
-        ui::data(&line);
-    }
-    ui::status("Audit", &format!("{dep_count} resolved dependencies scanned in {took}"));
-
-    if let Some(ref threshold) = opts.fail_on {
-        if exceeds_threshold(&all_findings, threshold) {
-            return Err(kargo_util::errors::KargoError::Resolution {
-                message: format!("audit found vulnerabilities at or above `{threshold}` severity"),
-            }
-            .into());
-        }
-    }
-
-    Ok(())
-}
-
-fn render_report(findings: &[Finding], dep_count: usize) -> Vec<String> {
-    let mut lines = vec![
-        String::new(),
-        format!("Found {} vulnerabilities in {dep_count} dependencies:", findings.len()),
-        String::new(),
-    ];
-
-    for f in findings {
-        let sev_display = if f.severity.is_empty() {
-            "UNKNOWN".to_string()
-        } else {
-            f.severity.to_uppercase()
-        };
-        let fix = f
-            .fixed
-            .as_deref()
-            .map(|v| format!(" (fix: >= {v})"))
-            .unwrap_or_default();
-
-        lines.push(format!("  [{sev_display}] {}", f.id));
-        lines.push(format!("    {}:{}:{}{fix}", f.group, f.artifact, f.version));
-        if !f.summary.is_empty() {
-            lines.push(format!("    {}", f.summary));
-        }
-        if !f.url.is_empty() {
-            lines.push(format!("    {}", f.url));
-        }
-        lines.push(String::new());
-    }
-
-    lines
-}
-
-// `--fail-on` turns this into a non-zero exit status.
-fn exceeds_threshold(findings: &[Finding], threshold: &str) -> bool {
-    let threshold_rank = severity_rank(threshold);
-    findings.iter().any(|f| severity_rank(&f.severity) >= threshold_rank)
-}
-
-/// Query OSV for every resolved artifact, drop the ignored IDs, and order the
-/// rest with the most severe first.
-///
-/// `osv_url` is a parameter rather than the constant so this can be driven
-/// against a local server; `audit` passes [`OSV_BATCH_URL`].
-///
-/// # Errors
-///
-/// `KargoError::Network` if a batch request fails or its body does not parse.
-pub async fn scan_artifacts(
+pub(super) async fn query_osv_batch(
     client: &Client,
     osv_url: &str,
-    artifacts: &[resolver::ResolvedArtifact],
-    ignore: &[String],
+    artifacts: &[Scanned],
 ) -> miette::Result<Vec<Finding>> {
-    let mut findings: Vec<Finding> = Vec::new();
-
-    for chunk in artifacts.chunks(BATCH_SIZE) {
-        let queries: Vec<OsvQuery> = chunk
+    let batch = OsvBatchQuery {
+        queries: artifacts
             .iter()
             .map(|a| OsvQuery {
                 package: OsvPackage {
@@ -251,26 +98,12 @@ pub async fn scan_artifacts(
                 },
                 version: a.version.clone(),
             })
-            .collect();
+            .collect(),
+    };
 
-        let batch = OsvBatchQuery { queries };
-        findings.extend(query_osv_batch(client, osv_url, &batch, chunk).await?);
-    }
-
-    findings.retain(|f| !ignore.contains(&f.id));
-    findings.sort_by_key(|a| std::cmp::Reverse(severity_rank(&a.severity)));
-    Ok(findings)
-}
-
-async fn query_osv_batch(
-    client: &Client,
-    osv_url: &str,
-    batch: &OsvBatchQuery,
-    artifacts: &[resolver::ResolvedArtifact],
-) -> miette::Result<Vec<Finding>> {
     let resp = client
         .post(osv_url)
-        .json(batch)
+        .json(&batch)
         .send()
         .await
         .map_err(|e| kargo_util::errors::KargoError::Network {
@@ -294,7 +127,7 @@ async fn query_osv_batch(
 // The API answers positionally, so `results[i]` belongs to `artifacts[i]`; a
 // shorter `artifacts` slice than `results` would mean reporting a vulnerability
 // against the wrong dependency, so the extra results are dropped instead.
-fn findings_from_response(body: &OsvBatchResponse, artifacts: &[resolver::ResolvedArtifact]) -> Vec<Finding> {
+fn findings_from_response(body: &OsvBatchResponse, artifacts: &[Scanned]) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     for (i, query_result) in body.results.iter().enumerate() {
@@ -388,16 +221,6 @@ fn extract_fixed_version(vuln: &OsvVuln) -> Option<String> {
     None
 }
 
-fn severity_rank(severity: &str) -> u8 {
-    match severity.to_lowercase().as_str() {
-        "critical" => 4,
-        "high" => 3,
-        "moderate" | "medium" => 2,
-        "low" => 1,
-        _ => 0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,50 +229,12 @@ mod tests {
         serde_json::from_str(json).expect("the fixture is a valid OSV batch response")
     }
 
-    fn artifact(group: &str, name: &str, version: &str) -> resolver::ResolvedArtifact {
-        resolver::ResolvedArtifact {
-            group: group.into(),
-            artifact: name.into(),
-            version: version.into(),
-            scope: "compile".into(),
-            packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
-            source: "central".into(),
-            checksum: None,
-            dependencies: vec![],
-            targets: vec![],
-            selection: None,
+    fn artifact(group: &str, name: &str, version: &str) -> Scanned {
+        Scanned {
+            group: group.to_string(),
+            artifact: name.to_string(),
+            version: version.to_string(),
         }
-    }
-
-    fn finding(id: &str, severity: &str) -> Finding {
-        Finding {
-            id: id.into(),
-            summary: "a summary".into(),
-            severity: severity.into(),
-            group: "com.example".into(),
-            artifact: "lib".into(),
-            version: "1.0.0".into(),
-            fixed: None,
-            url: String::new(),
-        }
-    }
-
-    #[test]
-    fn severity_rank_orders_the_levels_and_accepts_both_spellings_of_moderate() {
-        assert!(severity_rank("critical") > severity_rank("high"));
-        assert!(severity_rank("high") > severity_rank("moderate"));
-        assert!(severity_rank("moderate") > severity_rank("low"));
-        assert!(severity_rank("low") > severity_rank("unknown"));
-        assert_eq!(
-            severity_rank("medium"),
-            severity_rank("moderate"),
-            "OSV uses both words for the same level"
-        );
-        assert_eq!(
-            severity_rank("CRITICAL"),
-            severity_rank("critical"),
-            "the comparison is case-insensitive, so `--fail-on HIGH` works"
-        );
     }
 
     #[test]
@@ -628,77 +413,5 @@ mod tests {
             None,
             "an advisory with no fixed version must not suggest an upgrade"
         );
-    }
-
-    #[test]
-    fn render_report_includes_the_fix_summary_and_url_when_present() {
-        let findings = vec![Finding {
-            fixed: Some("2.5.0".into()),
-            url: "https://example.test/advisory".into(),
-            ..finding("GHSA-full", "critical")
-        }];
-
-        let report = render_report(&findings, 12).join("\n");
-
-        assert!(
-            report.contains("Found 1 vulnerabilities in 12 dependencies"),
-            "the header counts both findings and scanned dependencies: {report}"
-        );
-        assert!(report.contains("[CRITICAL] GHSA-full"), "got: {report}");
-        assert!(
-            report.contains("com.example:lib:1.0.0 (fix: >= 2.5.0)"),
-            "the row has to name the upgrade target: {report}"
-        );
-        assert!(report.contains("a summary"), "got: {report}");
-        assert!(report.contains("https://example.test/advisory"), "got: {report}");
-    }
-
-    #[test]
-    fn render_report_labels_an_unscored_finding_as_unknown() {
-        let findings = vec![Finding {
-            summary: String::new(),
-            ..finding("GHSA-unscored", "")
-        }];
-
-        let report = render_report(&findings, 1).join("\n");
-
-        assert!(
-            report.contains("[UNKNOWN] GHSA-unscored"),
-            "an empty severity still has to print a legible bracket: {report}"
-        );
-        assert!(
-            !report.contains("a summary"),
-            "an empty summary is omitted rather than printed blank: {report}"
-        );
-    }
-
-    #[test]
-    fn exceeds_threshold_fails_at_or_above_the_requested_level() {
-        let findings = vec![finding("GHSA-a", "moderate"), finding("GHSA-b", "high")];
-
-        assert!(
-            exceeds_threshold(&findings, "high"),
-            "a high finding meets a `high` threshold"
-        );
-        assert!(
-            exceeds_threshold(&findings, "moderate"),
-            "a higher finding also clears a lower threshold"
-        );
-        assert!(
-            !exceeds_threshold(&findings, "critical"),
-            "nothing here is critical, so `--fail-on critical` passes"
-        );
-    }
-
-    #[test]
-    fn exceeds_threshold_with_an_unrecognised_level_matches_anything() {
-        // An unknown word ranks 0, which every finding is at or above. Failing
-        // loudly beats silently passing an audit the user asked to gate on.
-        assert!(exceeds_threshold(&[finding("GHSA-a", "low")], "catastrophic"));
-    }
-
-    #[test]
-    fn exceeds_threshold_with_no_findings_never_fails() {
-        assert!(!exceeds_threshold(&[], "low"));
     }
 }
