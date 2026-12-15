@@ -202,10 +202,30 @@ impl Directories {
 /// The project's existing lockfile, if it has one that parses.
 ///
 /// A missing or unreadable lockfile is not an error: it means resolution runs
-/// from scratch rather than reusing locked versions.
+/// from scratch rather than reusing locked versions. That includes one a newer
+/// Kargo wrote, which is right only for the commands that exist to replace the
+/// file; a command that reads it wants [`read_lockfile`].
 pub fn load_lockfile(project_root: &Path) -> Option<Lockfile> {
     let path = project_root.join("Kargo.lock");
     path.is_file().then(|| Lockfile::from_path(&path).ok()).flatten()
+}
+
+/// The project's existing lockfile, refusing one a newer Kargo wrote.
+///
+/// For the commands that report on the file rather than replace it. Taking the
+/// refusal as "no lockfile" would have them resolve a fresh graph and present
+/// it as the project's: an audit would clear versions nobody has shipped, and a
+/// tree would trace paths through artifacts the build does not use -- both
+/// while the file they were asked about sits there unread.
+///
+/// # Errors
+///
+/// `KargoError::Lockfile` when `Kargo.lock` was written by a newer Kargo than
+/// this one.
+pub fn read_lockfile(project_root: &Path) -> miette::Result<Option<Lockfile>> {
+    let path = project_root.join("Kargo.lock");
+    kargo_core::lockfile::supported(&path)?;
+    Ok(load_lockfile(project_root))
 }
 
 /// `kargo_compiler::classpath::string_with_stdlib`, re-exported for convenience.

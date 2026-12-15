@@ -150,10 +150,10 @@ impl Lockfile {
     /// `KargoError::Lockfile` if the file cannot be read, does not parse as a
     /// lockfile, or was written by a newer Kargo than [`WRITTEN_BY`].
     pub fn from_path(path: &Path) -> miette::Result<Self> {
-        supported(path)?;
         let content = std::fs::read_to_string(path).map_err(|e| kargo_util::errors::KargoError::Lockfile {
             message: format!("failed to read: {e}"),
         })?;
+        compat::supported_text(&content, path)?;
         toml::from_str(&content).map_err(|e| {
             kargo_util::errors::KargoError::Lockfile {
                 message: format!("failed to parse: {e}"),

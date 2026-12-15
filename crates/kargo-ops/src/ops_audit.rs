@@ -133,7 +133,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
     let repos = resolver::build_repos(&manifest);
     let cache = LocalCache::shared(project_root);
 
-    let existing_lock = crate::load_lockfile(project_root);
+    let existing_lock = crate::read_lockfile(project_root)?;
 
     let sp = ui::spinner("Resolving dependencies...");
     let client = download::build_client()?;

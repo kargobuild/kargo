@@ -42,7 +42,20 @@ pub fn supported(path: &Path) -> miette::Result<()> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(());
     };
-    let (Some(wrote), Ok(running)) = (written_by(&text), Version::parse(WRITTEN_BY)) else {
+    supported_text(&text, path)
+}
+
+/// [`supported`], asked of bytes already read.
+///
+/// What the decision is made about has to be what is then parsed: a writer can
+/// replace the file atomically between two reads, and a check that passed on
+/// one snapshot says nothing about the other.
+///
+/// # Errors
+///
+/// As [`supported`].
+pub(super) fn supported_text(text: &str, path: &Path) -> miette::Result<()> {
+    let (Some(wrote), Ok(running)) = (written_by(text), Version::parse(WRITTEN_BY)) else {
         return Ok(());
     };
     if (wrote.major, wrote.minor) <= (running.major, running.minor) {

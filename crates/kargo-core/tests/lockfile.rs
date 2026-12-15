@@ -519,6 +519,21 @@ fn a_lockfile_from_a_newer_kargo_is_refused() {
     );
 }
 
+/// The version decision has to be made about the bytes that are parsed, not
+/// about a second read of the same path: a writer can replace the file between
+/// the two, and then the check answered for a snapshot nobody used.
+#[test]
+fn reading_a_lockfile_refuses_the_snapshot_it_would_have_parsed() {
+    let (_tmp, path) = lock_written_by("99.0.0");
+
+    let err = Lockfile::from_path(&path).expect_err("the file it read is the file it refused");
+
+    assert!(
+        format!("{err:?}").contains("99.0.0"),
+        "and it says so as a version refusal rather than a parse failure: {err:?}"
+    );
+}
+
 #[test]
 fn a_lockfile_with_no_kargo_version_is_read() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
