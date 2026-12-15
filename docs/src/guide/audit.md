@@ -6,7 +6,7 @@
 kargo audit
 ```
 
-Every artifact in your resolved graph is checked against
+Every artifact your build compiles against is checked against
 [OSV](https://osv.dev), Google's open vulnerability database, which aggregates
 GitHub Security Advisories, the Maven ecosystem's advisories, and others.
 
@@ -29,19 +29,26 @@ direct dependency.
 
 ## What it scans
 
-`kargo audit` resolves your dependency graph again, reading `Kargo.lock` for the
-versions it pinned and the per-platform artifacts it recorded. Those versions are
-what it scans — with one exception: changing a declaration in `Kargo.toml`
-invalidates everything beneath it, so that subtree is resolved from POMs again
-and can scan versions your lockfile does not name. Run `kargo lock` first if you
-want the two to agree.
+What a build of this project would compile against. When `Kargo.lock` is what a
+build would read as it stands, that is what gets scanned — no resolution, no
+repository, and an answer about the artifacts that ship. The closing line says
+`locked` when that is what happened:
 
-Which *artifact* it scans for a multiplatform dependency can also differ from
-the one a build compiles against. The audit prefers what your repositories
-publish now and falls back to the recorded placement only when that cannot be
-reached, while a build with a current lockfile takes the file at its word and
-asks nothing. A lockfile written while a repository was unreachable is where the
-two part company.
+```text
+    Audit  47 dependencies locked — none vulnerable in 1.9s
+```
+
+When a build *would not* read it — a declaration changed, a target added, a jar
+missing from the cache — there is nothing to scan but a fresh resolution, and the
+line says `resolved fresh` instead. Treat that as a scan of what a build is about
+to produce rather than of what it last produced, and `kargo lock` makes the two
+the same thing again.
+
+The distinction matters because a resolution is not a reread of the lockfile. A
+multiplatform dependency resolves to one artifact per platform, chosen from what
+your repositories publish *now*; a build with a current lockfile asks no
+repository at all. Scanning a resolution regardless meant a clean report could
+be about an artifact your build does not use.
 
 ## Filtering by severity
 
@@ -119,8 +126,9 @@ deserialization flaw in a library you only call for one trivial helper may not b
 exploitable in your context — but reachability analysis is not something a
 dependency graph can answer, so the audit does not pretend to.
 
-It also requires network access, and a lockfile that reflects your manifest. Run
-`kargo lock` first if resolution is stale.
+It also requires network access for OSV itself. The graph costs nothing extra
+when your lockfile is current; when it is not, the scan resolves one, which
+needs your repositories too.
 
 ## Other supply-chain checks
 
