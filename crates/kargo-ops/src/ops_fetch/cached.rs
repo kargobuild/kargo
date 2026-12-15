@@ -61,7 +61,13 @@ pub(crate) fn baseline(lockfile: Option<&Lockfile>, path: &Path) -> Baseline {
 /// Shared by everything that reads a digest out of the file being replaced:
 /// the artifacts, the tool jars `fetch` provisions, and `kargo lock`, which
 /// downloads nothing and so can only report.
-pub(crate) fn contradiction(expected: Option<&String>, key: &str, hash: &str) -> Option<KargoError> {
+///
+/// `at` is the file that was hashed, and the message names it because none of
+/// these callers remove it -- the cache is machine-wide and a project's own
+/// digest is no licence to empty it for every other checkout. So the next step
+/// is the operator's, and they need to be told which of the two places a lookup
+/// consults the bytes came from.
+pub(crate) fn contradiction(expected: Option<&String>, key: &str, hash: &str, at: &Path) -> Option<KargoError> {
     let expected = expected.filter(|digest| !digest.is_empty())?;
     if expected == hash {
         return None;
@@ -71,7 +77,11 @@ pub(crate) fn contradiction(expected: Option<&String>, key: &str, hash: &str) ->
         message: format!(
             "Checksum mismatch for {key}\n  \
              expected: {expected}\n  \
-             actual:   {hash}",
+             actual:   {hash}\n  \
+             cached:   {}\n  \
+             Delete that file and fetch again; nothing here removes it, because the cache is \
+             shared with every other project on this machine.",
+            at.display()
         ),
     })
 }
@@ -172,7 +182,7 @@ impl<'a> Survey<'a> {
             // jar's: the only question left is whether this baseline licenses
             // doing something about it.
             if let Baseline::Recovered(digests) = baseline {
-                if let Some(refusal) = contradiction(digests.get(&key), &key, &hash) {
+                if let Some(refusal) = contradiction(digests.get(&key), &key, &hash, &jar) {
                     return Err(refusal.into());
                 }
             }
@@ -274,7 +284,8 @@ mod tests {
             contradiction(
                 digests(DIGEST).get("com.example:lib:1.0.0"),
                 "com.example:lib:1.0.0",
-                DIGEST
+                DIGEST,
+                Path::new("lib-1.0.0.jar")
             )
             .is_none(),
             "the cache agrees with the file being replaced, which is the whole point of keeping it"
@@ -287,6 +298,7 @@ mod tests {
             digests(DIGEST).get("com.example:lib:1.0.0"),
             "com.example:lib:1.0.0",
             "deadbeef",
+            Path::new("/store/com/example/lib/1.0.0/lib-1.0.0.jar"),
         )
         .expect("a digest that disagrees is the one thing this exists to catch");
         let rendered = format!("{err:?}");
@@ -295,12 +307,22 @@ mod tests {
             rendered.contains("com.example:lib:1.0.0") && rendered.contains(DIGEST),
             "the message names the artifact and what was expected of it: {rendered}"
         );
+        assert!(
+            rendered.contains("lib-1.0.0.jar") && rendered.contains("Delete that file"),
+            "and which file to delete, since nothing here removes it: {rendered}"
+        );
     }
 
     #[test]
     fn a_coordinate_the_baseline_does_not_name_contradicts_nothing() {
         assert!(
-            contradiction(None, "com.example:other:2.0.0", "deadbeef").is_none(),
+            contradiction(
+                None,
+                "com.example:other:2.0.0",
+                "deadbeef",
+                Path::new("other-2.0.0.jar")
+            )
+            .is_none(),
             "a resolution that moved to another version has nothing to contradict: that is a \
              first record for those bytes, not a mismatch"
         );
@@ -309,7 +331,13 @@ mod tests {
     #[test]
     fn an_empty_baseline_entry_contradicts_nothing() {
         assert!(
-            contradiction(Some(&String::new()), "com.example:lib:1.0.0", "deadbeef").is_none(),
+            contradiction(
+                Some(&String::new()),
+                "com.example:lib:1.0.0",
+                "deadbeef",
+                Path::new("lib.jar")
+            )
+            .is_none(),
             "a package locked without a digest is one whose repository published none"
         );
     }

@@ -142,15 +142,17 @@ pub(crate) fn recorded(record: &Recording<'_>) -> miette::Result<Vec<ResolvedPac
             // was on disk. `provision` has already put it there, and replacing
             // it is not this function's to decide, so a contradiction is
             // reported rather than repaired.
-            if let Some(hash) = cached.as_deref() {
-                if let Some(refusal) = super::cached::contradiction(record.baseline.get(&key), &key, hash) {
+            if let Some((jar, hash)) = cached.as_ref() {
+                if let Some(refusal) = super::cached::contradiction(record.baseline.get(&key), &key, hash, jar) {
                     return Err(refusal.into());
                 }
             }
 
             Ok(ResolvedPackageInfo {
                 scope: Some(TOOL_SCOPE.to_string()),
-                checksum: cached.or_else(|| previous(record, &key, |pkg| &pkg.checksum)),
+                checksum: cached
+                    .map(|(_, digest)| digest)
+                    .or_else(|| previous(record, &key, |pkg| &pkg.checksum)),
                 source: record
                     .learned
                     .get(&key)
@@ -206,10 +208,14 @@ fn previous(record: &Recording<'_>, key: &str, field: impl Fn(&LockedPackage) ->
 // jar is provisioned through the cache-first `ensure_*` path, which does not
 // fetch one. So this catches a cache that changed under the project -- what
 // `verify_cached_checksums` is for -- and not a bad download.
-fn cached_digest(coord: &Coord, cache: &LocalCache) -> Option<String> {
+// The path as well as the digest: a jar that disagrees with the file being
+// replaced is reported rather than removed, so the message has to say which
+// file to look at.
+fn cached_digest(coord: &Coord, cache: &LocalCache) -> Option<(std::path::PathBuf, String)> {
     let (group, artifact, version) = coord;
     let jar = cache.get_jar(group, artifact, version, None)?;
-    kargo_util::hash::sha256_file_streaming(&jar).ok()
+    let digest = kargo_util::hash::sha256_file_streaming(&jar).ok()?;
+    Some((jar, digest))
 }
 
 fn coord_key(coord: (&str, &str, &str)) -> String {

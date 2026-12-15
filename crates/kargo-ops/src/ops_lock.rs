@@ -1,7 +1,7 @@
 //! Operation: resolve all dependencies and regenerate Kargo.lock.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use kargo_core::lockfile::Lockfile;
@@ -16,8 +16,8 @@ use crate::ops_fetch::resolution_to_lockfile_packages;
 // `lock` downloads nothing, so an artifact the cache does not hold is locked
 // without a checksum rather than fetched for one. Hashing is CPU-bound and
 // independent per file, so the jars are hashed on a thread each.
-fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> HashMap<String, String> {
-    let jars: Vec<(String, std::path::PathBuf)> = result
+fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> HashMap<String, (PathBuf, String)> {
+    let jars: Vec<(String, PathBuf)> = result
         .artifacts
         .iter()
         .filter_map(|artifact| {
@@ -42,9 +42,8 @@ fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> 
                 let key = key.clone();
                 let jar_path = jar_path.clone();
                 scope.spawn(move || {
-                    kargo_util::hash::sha256_file_streaming(&jar_path)
-                        .ok()
-                        .map(|hash| (key, hash))
+                    let digest = kargo_util::hash::sha256_file_streaming(&jar_path).ok()?;
+                    Some((key, (jar_path, digest)))
                 })
             })
             .collect();
@@ -105,13 +104,14 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     // may read its graph: a digest means the same thing whatever wrote it, and
     // `lock` is the way out of a refused lockfile, so it is also where a
     // corrupted cache would otherwise be written down as correct.
-    let checksums = cached_checksums(&result, &cache);
+    let hashed = cached_checksums(&result, &cache);
     let baseline = kargo_core::lockfile::checksums(&lockfile_path);
-    for (key, hash) in &checksums {
-        if let Some(mismatch) = crate::ops_fetch::contradiction(baseline.get(key), key, hash) {
+    for (key, (jar, hash)) in &hashed {
+        if let Some(mismatch) = crate::ops_fetch::contradiction(baseline.get(key), key, hash, jar) {
             return Err(mismatch.into());
         }
     }
+    let checksums: HashMap<String, String> = hashed.into_iter().map(|(key, (_, hash))| (key, hash)).collect();
 
     let sources = crate::ops_fetch::previous_sources(existing.as_ref());
     let mut lock_packages = resolution_to_lockfile_packages(&result, &checksums, &sources);
