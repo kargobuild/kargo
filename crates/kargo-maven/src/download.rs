@@ -156,6 +156,35 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
     .into())
 }
 
+/// What to report when every repository that answered refused to serve
+/// `wanted`, which each of `refused` names itself and says why.
+///
+/// All of them throttling is reported as that throttling, rather than as a
+/// sweep: it is the only cause here whose next step is not a connection to
+/// diagnose -- wait, authenticate, configure a mirror, or work from the cache
+/// -- and the answer is the same for each, so the first stands for them.
+/// Anything else names every cause rather than choosing between them.
+///
+/// A caller that formats its failures into a message before deciding cannot ask
+/// afterwards what any of them was, which is how a throttled fetch came to
+/// advise checking the proxy.
+pub fn nothing_served(wanted: &str, mut refused: Vec<(String, miette::Report)>) -> miette::Report {
+    if !refused.is_empty() && refused.iter().all(|(_, why)| throttled(why)) {
+        return refused.swap_remove(0).1;
+    }
+
+    let causes: Vec<String> = refused.iter().map(|(repo, why)| format!("{repo}: {why}")).collect();
+    kargo_util::errors::KargoError::Network {
+        message: format!("no repository served {wanted} ({})", causes.join("; ")),
+    }
+    .into()
+}
+
+fn throttled(why: &miette::Report) -> bool {
+    why.downcast_ref::<kargo_util::errors::KargoError>()
+        .is_some_and(|err| matches!(err, kargo_util::errors::KargoError::RateLimited { .. }))
+}
+
 // As long as the repository asked, else a growing back-off. Skipped after the
 // last attempt, which nothing follows.
 async fn wait_before_retry(attempt: u32, asked: Option<Duration>) {
@@ -171,8 +200,10 @@ async fn wait_before_retry(attempt: u32, asked: Option<Duration>) {
 ///
 /// # Errors
 ///
-/// `KargoError::Network` if the request cannot be completed after its retries,
-/// if `--offline` is set, or if the body cannot be read.
+/// `KargoError::RateLimited` if the repository was throttling for every
+/// attempt, `KargoError::Network` if the request cannot be completed after its
+/// retries for any other reason, if `--offline` is set, or if the body cannot
+/// be read.
 pub async fn bytes(client: &Client, repo: &Repository, url: &str) -> miette::Result<Option<Vec<u8>>> {
     let Some(resp) = send(client, repo, url).await? else {
         return Ok(None);

@@ -120,8 +120,8 @@ async fn fetch_one(
 
     refuse_before_requesting(cache, coord)?;
 
-    let mut failures = Vec::new();
-    let mut served_other_bytes = false;
+    let mut refused = Vec::new();
+    let mut wrong_bytes = Vec::new();
 
     for repo in repos {
         let url = repo.artifact_url(group, name, version, packaging);
@@ -133,8 +133,7 @@ async fn fetch_one(
                 // the bytes it meant to serve, not that they are the ones locked.
                 let digest = sha256_bytes(&data);
                 if expected.is_some_and(|locked| locked != digest) {
-                    served_other_bytes = true;
-                    failures.push(format!("{}: served {digest}", repo.name));
+                    wrong_bytes.push(format!("{}: served {digest}", repo.name));
                     continue;
                 }
 
@@ -148,11 +147,11 @@ async fn fetch_one(
             // Not here, or here but unreachable: either way the next
             // repository gets a turn, and only a clean sweep is a failure.
             Ok(None) => {}
-            Err(e) => failures.push(format!("{}: {e}", repo.name)),
+            Err(why) => refused.push((repo.name.clone(), why)),
         }
     }
 
-    if served_other_bytes {
+    if !wrong_bytes.is_empty() {
         return Err(kargo_util::errors::Integrity::Served {
             message: format!(
                 "No repository served the {group}:{name}:{version} that Kargo.lock records.\n  \
@@ -161,23 +160,16 @@ async fn fetch_one(
                  Either the artifact was republished under a fixed version, or a repository is \
                  answering for one it does not hold.",
                 expected.unwrap_or_default(),
-                failures.join("; ")
+                wrong_bytes.join("; ")
             ),
         }
         .into());
     }
 
-    if !failures.is_empty() {
-        return Err(kargo_util::errors::KargoError::Network {
-            message: format!(
-                "no repository served {group}:{name}:{version} ({})",
-                failures.join("; ")
-            ),
-        }
-        .into());
+    if refused.is_empty() {
+        return Ok(None);
     }
-
-    Ok(None)
+    Err(download::nothing_served(&format!("{group}:{name}:{version}"), refused))
 }
 
 // Said here rather than at the download, because this is the layer that knows

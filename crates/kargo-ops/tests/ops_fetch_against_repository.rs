@@ -568,3 +568,49 @@ async fn the_lockfile_names_the_repository_that_served_the_jar() {
          actually answered, not the first one configured"
     );
 }
+
+/// A POM that resolves and a jar that is throttled, so the rate limit lands on
+/// the download rather than on resolution.
+async fn serve_pom_and_throttle_the_jar(server: &MockServer, group: &str, artifact: &str, version: &str) {
+    let dir = format!("/{}/{artifact}/{version}", group.replace('.', "/"));
+
+    Mock::given(method("GET"))
+        .and(path(format!("{dir}/{artifact}-{version}.pom")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(pom_xml(group, artifact, version, "")))
+        .mount(server)
+        .await;
+
+    // `Retry-After: 0` so the three attempts take no wall-clock time; the
+    // header is honoured as given, which is what makes this testable at all.
+    Mock::given(method("GET"))
+        .and(path(format!("{dir}/{artifact}-{version}.jar")))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_coordinate_every_repository_throttles_says_so() {
+    store();
+    let server = MockServer::start().await;
+    serve_pom_and_throttle_the_jar(&server, "com.example", "throttled", "1.0.0").await;
+    serve_rest_as_missing(&server).await;
+
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    project(
+        tmp.path(),
+        &server.uri(),
+        "\n[dependencies]\nthrottled = \"com.example:throttled:1.0.0\"\n",
+    );
+
+    let err = fetch(tmp.path(), &all())
+        .await
+        .expect_err("a jar no repository will serve is a failed fetch");
+
+    assert_eq!(
+        err.code().map(|code| code.to_string()).as_deref(),
+        Some("kargo::rate_limited"),
+        "a throttled fetch used to arrive as a connection problem, whose help is to check the \
+         proxy: {err:?}"
+    );
+}

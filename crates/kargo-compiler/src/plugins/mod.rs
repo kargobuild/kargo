@@ -174,10 +174,11 @@ pub struct Provisioned {
 ///
 /// # Errors
 ///
-/// `Integrity::Served` if every repository that has the jar served
-/// something other than `expected`, `KargoError::Network` if a repository
-/// could not be reached, or `KargoError::Io` if the jar arrived but cannot be
-/// cached. A jar no repository has is `Ok(None)` and a warning.
+/// `Integrity::Served` if every repository that has the jar served something
+/// other than `expected`, `KargoError::RateLimited` if they were all throttling,
+/// `KargoError::Network` if they failed in any other mixture of ways, or
+/// `KargoError::Io` if the jar arrived but cannot be cached. A jar no
+/// repository has is `Ok(None)` and a warning.
 pub async fn provision_maven_jar(
     cache: &LocalCache,
     repos: &[Repository],
@@ -193,22 +194,28 @@ pub async fn provision_maven_jar(
     let client = kargo_maven::download::build_client()?;
     let label = format!("{artifact}:{version}");
     let mut served = Vec::new();
+    let mut refused = Vec::new();
 
     for repo in repos {
         let url = repo.jar_url(group, artifact, version, None);
-        if let Some(data) = kargo_maven::download::artifact(&client, repo, &url, &label).await? {
-            // A later command takes this jar by path without hashing it, so the
-            // store is the wrong place to learn the bytes are not the locked ones.
-            let digest = kargo_util::hash::sha256_bytes(&data);
-            if expected.is_some_and(|locked| locked != digest) {
-                served.push(format!("{}: served {digest}", repo.name));
-                continue;
-            }
+        match kargo_maven::download::artifact(&client, repo, &url, &label).await {
+            Ok(Some(data)) => {
+                // A later command takes this jar by path without hashing it, so
+                // the store is the wrong place to learn the bytes are not the
+                // locked ones.
+                let digest = kargo_util::hash::sha256_bytes(&data);
+                if expected.is_some_and(|locked| locked != digest) {
+                    served.push(format!("{}: served {digest}", repo.name));
+                    continue;
+                }
 
-            return Ok(Some(Provisioned {
-                path: cache.put_jar(group, artifact, version, None, &data)?,
-                source: Some(repo.url.clone()),
-            }));
+                return Ok(Some(Provisioned {
+                    path: cache.put_jar(group, artifact, version, None, &data)?,
+                    source: Some(repo.url.clone()),
+                }));
+            }
+            Ok(None) => {}
+            Err(why) => refused.push((repo.name.clone(), why)),
         }
     }
 
@@ -223,6 +230,13 @@ pub async fn provision_maven_jar(
             ),
         }
         .into());
+    }
+
+    if !refused.is_empty() {
+        return Err(kargo_maven::download::nothing_served(
+            &format!("the {group}:{artifact}:{version} tool jar"),
+            refused,
+        ));
     }
 
     ui::status_warn("Warning", &format!("JAR not found: {group}:{artifact}:{version}"));
