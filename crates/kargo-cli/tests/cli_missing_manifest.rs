@@ -6,17 +6,16 @@
 //! reports success. The exit code is a documented interface, so it is asserted
 //! by number.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
 /// Exit code for `KargoError::Manifest`.
 const MANIFEST_ERROR: i32 = 3;
 
-#[allow(deprecated)]
-fn kargo_cmd() -> Command {
-    Command::cargo_bin("kargo").unwrap()
-}
+#[path = "support/sandbox.rs"]
+mod sandbox;
+
+use sandbox::kargo;
 
 /// Each command and the arguments it needs to get as far as the guard.
 fn project_commands() -> Vec<(&'static str, Vec<&'static str>)> {
@@ -36,8 +35,7 @@ fn every_project_command_refuses_a_directory_with_no_manifest() {
     for (name, args) in project_commands() {
         let tmp = TempDir::new().unwrap();
 
-        kargo_cmd()
-            .current_dir(tmp.path())
+        kargo(tmp.path())
             .args(&args)
             .assert()
             .code(MANIFEST_ERROR)
@@ -55,11 +53,7 @@ fn the_guard_does_not_leave_a_build_directory_behind() {
     for (name, args) in project_commands() {
         let tmp = TempDir::new().unwrap();
 
-        kargo_cmd()
-            .current_dir(tmp.path())
-            .args(&args)
-            .assert()
-            .code(MANIFEST_ERROR);
+        kargo(tmp.path()).args(&args).assert().code(MANIFEST_ERROR);
 
         assert!(
             !tmp.path().join("build").exists(),
@@ -77,8 +71,7 @@ fn a_directory_holding_only_a_lockfile_is_still_not_a_project() {
     let tmp = TempDir::new().unwrap();
     std::fs::write(tmp.path().join("Kargo.lock"), "").unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["tree"])
         .assert()
         .code(MANIFEST_ERROR)
@@ -92,8 +85,7 @@ fn a_kargo_toml_that_is_a_directory_is_not_a_manifest() {
     let tmp = TempDir::new().unwrap();
     std::fs::create_dir(tmp.path().join("Kargo.toml")).unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["outdated"])
         .assert()
         .code(MANIFEST_ERROR)
@@ -104,8 +96,7 @@ fn a_kargo_toml_that_is_a_directory_is_not_a_manifest() {
 fn the_error_points_at_the_manifest_reference() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .args(["fetch"])
         .assert()
         .code(MANIFEST_ERROR)
@@ -123,8 +114,7 @@ fn the_error_points_at_the_manifest_reference() {
 fn building_outside_a_project_refuses_before_writing_anything() {
     let tmp = TempDir::new().unwrap();
 
-    kargo_cmd()
-        .current_dir(tmp.path())
+    kargo(tmp.path())
         .arg("build")
         .assert()
         .failure()

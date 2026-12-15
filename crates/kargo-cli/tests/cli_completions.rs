@@ -7,9 +7,14 @@ use predicates::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
+/// `--offline` for the reason `support/sandbox.rs` gives. The directories are
+/// relocated per test instead, by `installing_into`, because what an install
+/// writes is what these tests read back.
 #[allow(deprecated)]
 fn kargo_cmd() -> Command {
-    Command::cargo_bin("kargo").unwrap()
+    let mut cmd = Command::cargo_bin("kargo").expect("the binary is built by the test harness");
+    cmd.arg("--offline");
+    cmd
 }
 
 /// Assert the script for `shell` reaches stdout and knows the command surface.

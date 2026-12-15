@@ -5,6 +5,12 @@
 //! of `self clean` deleted the artifact and build caches of whoever ran
 //! `cargo test` -- silently, since the suite passes and the loss only shows up
 //! in an unrelated build later.
+//!
+//! `--offline` for the reason `support/sandbox.rs` gives: `update --check`
+//! asks GitHub what is published, and this tier does not reach the network.
+//! It is passed here rather than through the sandbox because these tests
+//! inspect the global directory, so `KARGO_HOME` has to be the directory they
+//! populate rather than one below it.
 
 use std::path::Path;
 
@@ -19,7 +25,7 @@ use tempfile::TempDir;
 #[allow(deprecated)]
 fn kargo(home: &Path) -> Command {
     let mut cmd = Command::cargo_bin("kargo").expect("the binary is built by the test harness");
-    cmd.env("KARGO_HOME", home);
+    cmd.arg("--offline").env("KARGO_HOME", home);
     cmd
 }
 
@@ -53,11 +59,12 @@ fn self_update_check_prints_current_version() {
 
     let assert = kargo(home.path()).args(["self", "update", "--check"]).assert();
 
-    // May succeed ("up to date") or fail ("no releases") depending on
-    // whether the GitHub repo has published releases.  Either way it
-    // should report the current version, which is status output, not the
-    // pipeable report that `self info` produces.
-    assert.stderr(predicate::str::contains("Kargo"));
+    // The version is printed before the release lookup, which is what makes it
+    // assertable without asking GitHub what is published. It is status output,
+    // not the pipeable report that `self info` produces.
+    assert
+        .stderr(predicate::str::contains("Kargo"))
+        .stderr(predicate::str::contains("kargo::offline"));
 }
 
 #[test]

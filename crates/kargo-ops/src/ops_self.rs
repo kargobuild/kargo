@@ -178,6 +178,14 @@ pub async fn cmd_update(pkg_version: &str, check_only: bool, force: bool) -> Res
     }
 
     ui::status_info("Current", &format!("Kargo {pkg_version}"));
+
+    // The lookup builds its own HTTP client, so the switch has to be read here:
+    // asking GitHub what is published is the one thing this command cannot do
+    // from a cache.
+    if kargo_util::net::offline() {
+        return Err(kargo_util::net::refuse("the latest release", "github.com/kargobuild/kargo").into());
+    }
+
     ui::status("Checking", "for updates");
 
     match ops_self_update::check_for_update(pkg_version).await? {
