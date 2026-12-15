@@ -7,7 +7,8 @@ on:
     branches: [main]
 
 # No job here writes to the repository. The Codecov comment and annotations
-# come from the Codecov GitHub App, not from this token.
+# come from the Codecov GitHub App, not from this token. End-to-end widens this
+# by one scope, for the cache index rather than for anything in the tree.
 permissions:
   contents: read
 
@@ -98,7 +99,7 @@ jobs:
           path: |
             ~/.kargo
             tests/projects/*/.kargo
-          key: kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-${{ github.run_id }}
+          key: kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-e2e-${{ github.run_id }}
           restore-keys: |
             kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-
             kargo-e2e-${{ runner.os }}-
@@ -130,6 +131,50 @@ jobs:
         env:
           KARGO_E2E: 1
         run: cargo test -p kargo-build-cli --test e2e_templates -- --test-threads=1
+
+  # Housekeeping for the cache the two heavy jobs share, in a job of its own
+  # because it is the only thing in this workflow that needs a write scope and a
+  # job that also checks out the revision, runs third-party actions and builds
+  # the tree should not hold one. Nothing is checked out here: `gh`, the token,
+  # and a token whose only authority is the Actions cache.
+  #
+  # Each entry is a few hundred megabytes and the repository ceiling is 10 GB,
+  # so the oldest entries get evicted -- and those are the main-branch ones
+  # every job restores from, which is how a warm cache turns into a cold full
+  # rebuild. The newest two per ref stay and the rest go, over every ref rather
+  # than this one: an abandoned pull request's entries evict main's just as
+  # surely.
+  #
+  # Two per ref bounds what one ref holds, not how many refs there are, so this
+  # makes eviction unlikely rather than impossible. A budget in bytes would be
+  # the stronger rule and a bigger one; this is the cheap half.
+  #
+  # `--paginate` because the listing is paged at 100 and jq groups the pages
+  # together: filtering each page on its own would keep two entries per ref
+  # *per page*. A fork's token cannot delete, which is a smaller cache rather
+  # than a failed run.
+  cache-trim:
+    name: Trim caches
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the newest two cache entries per ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" |
+            jq -s '
+              [.[].actions_caches[]]
+              | map(select(.key | startswith("kargo-e2e-")))
+              | group_by(.ref)
+              | map(sort_by(.created_at) | reverse | .[2:])
+              | flatten
+              | .[].id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "deleted cache $id"
+            done
 
   fmt:
     name: Format
@@ -169,7 +214,10 @@ jobs:
         uses: taiki-e/install-action@cargo-llvm-cov
       # Duplicates the End-to-end job's setup because much of ops_build, the
       # KSP/KAPT plugins and kargo-toolchain is unreachable without a real
-      # compiler. Same cache key, so whichever leg runs second restores warm.
+      # compiler. Same cache key *shape* as that job, run id included: a key
+      # derived from the manifests alone can only ever be written once per ref,
+      # so this leg kept restoring its own first entry and re-downloading
+      # everything it had learned since.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -180,8 +228,10 @@ jobs:
           path: |
             ~/.kargo
             tests/projects/*/.kargo
-          key: kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}
-          restore-keys: kargo-e2e-${{ runner.os }}-
+          key: kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-coverage-${{ github.run_id }}
+          restore-keys: |
+            kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-
+            kargo-e2e-${{ runner.os }}-
       - name: Warm the sample dependency caches
         run: |
           cargo build -p kargo-build-cli
