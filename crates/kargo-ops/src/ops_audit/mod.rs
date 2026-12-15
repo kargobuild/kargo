@@ -434,6 +434,79 @@ lib = \"com.example:lib:1.0.0\"
             .expect("an advisory the project ignores cannot fail it either");
     }
 
+    #[tokio::test]
+    async fn a_finding_below_the_threshold_is_reported_and_passes() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        locked_project(tmp.path());
+        let server = osv_answering(
+            r#"{"vulns":[{"id":"GHSA-yyyy","summary":"a smaller problem","severity":[{"type":"CVSS_V3","score":"4.0"}]}]}"#,
+        )
+        .await;
+        let opts = AuditOptions {
+            fail_on: Some("critical".into()),
+            ignore: Vec::new(),
+        };
+
+        audit_against(tmp.path(), &opts, &batch_url(&server))
+            .await
+            .expect("a moderate finding under --fail-on critical is reported, not fatal");
+    }
+
+    #[tokio::test]
+    async fn nothing_locked_means_a_fresh_resolution() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let manifest = Manifest::parse_toml(
+            "[package]
+name = \"demo\"
+version = \"0.1.0\"
+kotlin = \"2.3.0\"
+",
+        )
+        .expect("the fixture manifest is valid TOML");
+        let client = kargo_maven::download::build_client().expect("the client builder takes no invalid option");
+
+        let scanned = what_the_build_uses(&Project {
+            root: tmp.path(),
+            manifest: &manifest,
+            repos: &[],
+            cache: &LocalCache::shared(tmp.path()),
+            lockfile: None,
+            client: &client,
+        })
+        .await
+        .expect("a project with nothing to resolve resolves to nothing");
+
+        assert_eq!(
+            scanned.origin, "resolved fresh",
+            "a scan of a graph no build has produced must not be reported as one that ships"
+        );
+        assert!(scanned.artifacts.is_empty(), "there was nothing declared to resolve");
+    }
+
+    #[test]
+    fn a_resolved_artifact_is_asked_about_by_coordinate() {
+        let artifact = resolver::ResolvedArtifact {
+            group: "com.example".into(),
+            artifact: "lib".into(),
+            version: "1.0.0".into(),
+            scope: "compile".into(),
+            packaging: "jar".into(),
+            source: String::new(),
+            checksum: None,
+            dependencies: Vec::new(),
+            targets: Vec::new(),
+            selection: None,
+        };
+
+        let scanned = scanned_from_artifact(&artifact);
+
+        assert_eq!(
+            (scanned.group, scanned.artifact, scanned.version),
+            ("com.example".to_string(), "lib".to_string(), "1.0.0".to_string()),
+            "three strings per artifact is all OSV is asked, and the wrong three ask about              another package"
+        );
+    }
+
     fn finding(id: &str, severity: &str) -> Finding {
         Finding {
             id: id.into(),
