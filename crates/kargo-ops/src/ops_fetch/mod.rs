@@ -12,7 +12,7 @@ mod record;
 pub(crate) mod tools;
 mod verify;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ use kargo_maven::download;
 use kargo_resolver::resolver::{self, ResolutionResult};
 use kargo_util::ui;
 
+pub(crate) use cached::contradiction;
 pub(crate) use record::previous_sources;
 pub use record::resolution_to_lockfile_packages;
 pub use verify::verify_checksums;
@@ -85,7 +86,6 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
     let manifest = Manifest::from_path(&project_root.join("Kargo.toml"))?;
     let repos = resolver::build_repos(&manifest);
     let cache = LocalCache::shared(project_root);
-    let lockfile_path = project_root.join("Kargo.lock");
     let existing_lock = crate::load_lockfile(project_root);
 
     let client = download::build_client()?;
@@ -102,8 +102,8 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
     )
     .await?;
 
-    let baseline = cached::baseline(existing_lock.as_ref(), &lockfile_path);
-    let (to_download, verified) = selected(&result, &cache, &baseline, opts.scope);
+    let baseline = cached::baseline(existing_lock.as_ref(), &project_root.join("Kargo.lock"));
+    let (to_download, verified) = selected(&result, &cache, &baseline, opts.scope)?;
     let downloaded = download(
         &fetching::Request {
             artifacts: to_download,
@@ -126,6 +126,7 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
             repos: &repos,
         },
         existing_lock.as_ref(),
+        baseline.digests(),
     )
     .await?;
     recorded.extend(tools.packages);
@@ -172,15 +173,15 @@ struct Tools {
 fn selected<'a>(
     result: &'a ResolutionResult,
     cache: &LocalCache,
-    baseline: &HashMap<String, String>,
+    baseline: &cached::Baseline,
     scope: Scope,
-) -> (Vec<&'a resolver::ResolvedArtifact>, cached::Verified<'a>) {
+) -> miette::Result<(Vec<&'a resolver::ResolvedArtifact>, cached::Verified<'a>)> {
     let survey = cached::survey(result, cache);
     let mut to_download = survey.missing.clone();
-    let verified = survey.verify(baseline);
+    let verified = survey.verify(baseline)?;
     to_download.extend(verified.corrupted.iter().copied());
     to_download.retain(|artifact| scope.wants(&artifact.scope));
-    (to_download, verified)
+    Ok((to_download, verified))
 }
 
 // Spun: on a cold cache this is minutes of network with nothing else on the
@@ -199,7 +200,11 @@ async fn download(
 // alone is several megabytes, and a wait with nothing on the stream is
 // indistinguishable from a hang. Recording happens after the download rather
 // than beside it, so the digest written is of the jar that is now in the cache.
-async fn provision_tools(request: &tools::Request<'_>, previous: Option<&Lockfile>) -> miette::Result<Tools> {
+async fn provision_tools(
+    request: &tools::Request<'_>,
+    previous: Option<&Lockfile>,
+    baseline: &BTreeMap<String, String>,
+) -> miette::Result<Tools> {
     let spinner = ui::spinner("Fetching tool jars...");
     let provisioned = tools::provision(request).await;
     spinner.finish_and_clear();
@@ -212,7 +217,8 @@ async fn provision_tools(request: &tools::Request<'_>, previous: Option<&Lockfil
             cache: request.cache,
             previous,
             learned: &provisioned.sources,
-        }),
+            baseline,
+        })?,
     })
 }
 

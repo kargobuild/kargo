@@ -1,6 +1,6 @@
 //! Operation: resolve all dependencies and regenerate Kargo.lock.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -9,29 +9,9 @@ use kargo_core::manifest::Manifest;
 use kargo_maven::cache::LocalCache;
 use kargo_maven::download;
 use kargo_resolver::resolver;
-use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
 use crate::ops_fetch::resolution_to_lockfile_packages;
-
-// A cached jar that contradicts what the file being replaced recorded for the
-// same coordinate: `lock` downloads nothing, so it cannot repair the cache and
-// must not record the bytes as correct either -- doing that is how a corrupted
-// jar acquires a digest of its own and verifies ever after.
-fn contradiction(baseline: &BTreeMap<String, String>, key: &str, hash: &str) -> Option<KargoError> {
-    let expected = baseline.get(key).filter(|digest| !digest.is_empty())?;
-    if expected == hash {
-        return None;
-    }
-
-    Some(KargoError::Checksum {
-        message: format!(
-            "Checksum mismatch for {key}\n  \
-             expected: {expected}\n  \
-             actual:   {hash}",
-        ),
-    })
-}
 
 // `lock` downloads nothing, so an artifact the cache does not hold is locked
 // without a checksum rather than fetched for one. Hashing is CPU-bound and
@@ -128,7 +108,7 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     let checksums = cached_checksums(&result, &cache);
     let baseline = kargo_core::lockfile::checksums(&lockfile_path);
     for (key, hash) in &checksums {
-        if let Some(mismatch) = contradiction(&baseline, key, hash) {
+        if let Some(mismatch) = crate::ops_fetch::contradiction(baseline.get(key), key, hash) {
             return Err(mismatch.into());
         }
     }
@@ -137,15 +117,19 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     let mut lock_packages = resolution_to_lockfile_packages(&result, &checksums, &sources);
 
     // The tool jars are the project's too, and a `lock` that left them out
-    // would delete what the last `fetch` recorded. Nothing is provisioned
-    // here, so `learned` is empty and both fields fall back to the file being
-    // rewritten.
-    lock_packages.extend(crate::ops_fetch::tools::recorded(&crate::ops_fetch::tools::Recording {
-        result: &result,
-        cache: &cache,
-        previous: existing.as_ref(),
-        learned: &HashMap::new(),
-    }));
+    // would delete what the last `fetch` recorded. Nothing is provisioned here,
+    // so `learned` is empty and the source falls back to the file being
+    // rewritten; the digest is hashed from the cache, which is why the baseline
+    // goes with it.
+    lock_packages.extend(crate::ops_fetch::tools::recorded(
+        &crate::ops_fetch::tools::Recording {
+            result: &result,
+            cache: &cache,
+            previous: existing.as_ref(),
+            learned: &HashMap::new(),
+            baseline: &baseline,
+        },
+    )?);
 
     let lockfile = Lockfile::generate(lock_packages, resolver::target_names(&manifest));
     lockfile.write_to(&lockfile_path)?;
@@ -160,52 +144,4 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     );
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DIGEST: &str = "8c25c1bf85d4c0d9c0ea0b1a1c60fcca0b7cdbd9ea4f2b0bf1e7eb0ee2d4b40a";
-
-    fn baseline(digest: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([("com.example:lib:1.0.0".to_string(), digest.to_string())])
-    }
-
-    #[test]
-    fn a_cached_jar_matching_the_baseline_is_recorded() {
-        assert!(
-            contradiction(&baseline(DIGEST), "com.example:lib:1.0.0", DIGEST).is_none(),
-            "the cache agrees with the file being replaced, which is the whole point of keeping it"
-        );
-    }
-
-    #[test]
-    fn a_cached_jar_contradicting_the_baseline_stops_the_command() {
-        let err = contradiction(&baseline(DIGEST), "com.example:lib:1.0.0", "deadbeef")
-            .expect("lock downloads nothing, so it cannot repair this and must not record it");
-        let rendered = format!("{err:?}");
-
-        assert!(
-            rendered.contains("com.example:lib:1.0.0") && rendered.contains(DIGEST),
-            "the message names the artifact and what was expected of it: {rendered}"
-        );
-    }
-
-    #[test]
-    fn a_coordinate_the_baseline_does_not_name_is_recorded() {
-        assert!(
-            contradiction(&baseline(DIGEST), "com.example:other:2.0.0", "deadbeef").is_none(),
-            "a resolution that moved to another version has nothing to contradict: that is a \
-             first record for those bytes, not a mismatch"
-        );
-    }
-
-    #[test]
-    fn an_empty_baseline_entry_contradicts_nothing() {
-        assert!(
-            contradiction(&baseline(""), "com.example:lib:1.0.0", "deadbeef").is_none(),
-            "a package locked without a digest is one whose repository published none"
-        );
-    }
 }
