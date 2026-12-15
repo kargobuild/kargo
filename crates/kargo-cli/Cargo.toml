@@ -39,3 +39,7 @@ predicates.workspace = true
 tempfile.workspace = true
 # The end-to-end tests read the jar a build produced, so they need a zip reader.
 zip.workspace = true
+# One end-to-end test serves the JUnit launcher itself: it is the only one that
+# empties the launcher's slot on purpose, so it was the only one paying for a
+# download of it on every run, from an address Maven Central throttles.
+wiremock.workspace = true
