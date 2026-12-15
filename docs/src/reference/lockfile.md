@@ -147,6 +147,14 @@ dependencies.
 **Verified.** Checksums are checked on download *and* on cache reads. A corrupted
 or substituted artifact fails the build rather than reaching the compiler.
 
+A download is checked against what this file records, not only against the
+checksum the repository publishes beside it — the repository publishes both, so
+only the lockfile can say the bytes are the ones you locked. Bytes that
+disagree are never written to your cache: Kargo asks the next repository, and
+if none of them serves what the file records it says so and stops. `kargo
+update` moves to what is published now; deleting `Kargo.lock` accepts it at the
+version you have.
+
 **Atomic.** The file is written to a temporary file in the same directory and then
 renamed, so an interrupted write cannot leave a truncated lockfile.
 

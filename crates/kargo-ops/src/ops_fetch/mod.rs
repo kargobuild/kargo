@@ -12,7 +12,7 @@ mod record;
 pub(crate) mod tools;
 mod verify;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -110,6 +110,7 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
             repos: &repos,
             cache: &cache,
             client: &client,
+            expected: baseline.digests(),
         },
         opts.verbose,
     )
@@ -118,16 +119,14 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
     let download_count = downloaded.len() as u32;
     let mut recorded = record::fetched(&result, existing_lock.as_ref(), verified.checksums, downloaded);
 
-    let tools = provision_tools(
-        &tools::Request {
-            manifest: &manifest,
-            result: &result,
-            cache: &cache,
-            repos: &repos,
-        },
-        existing_lock.as_ref(),
-        baseline.digests(),
-    )
+    let tools = provision_tools(&tools::Request {
+        manifest: &manifest,
+        result: &result,
+        cache: &cache,
+        repos: &repos,
+        baseline: baseline.digests(),
+        previous: existing_lock.as_ref(),
+    })
     .await?;
     recorded.extend(tools.packages);
 
@@ -200,11 +199,7 @@ async fn download(
 // alone is several megabytes, and a wait with nothing on the stream is
 // indistinguishable from a hang. Recording happens after the download rather
 // than beside it, so the digest written is of the jar that is now in the cache.
-async fn provision_tools(
-    request: &tools::Request<'_>,
-    previous: Option<&Lockfile>,
-    baseline: &BTreeMap<String, String>,
-) -> miette::Result<Tools> {
+async fn provision_tools(request: &tools::Request<'_>) -> miette::Result<Tools> {
     let spinner = ui::spinner("Fetching tool jars...");
     let provisioned = tools::provision(request).await;
     spinner.finish_and_clear();
@@ -215,9 +210,9 @@ async fn provision_tools(
         packages: tools::recorded(&tools::Recording {
             result: request.result,
             cache: request.cache,
-            previous,
+            previous: request.previous,
             learned: &provisioned.sources,
-            baseline,
+            baseline: request.baseline,
         })?,
     })
 }

@@ -35,6 +35,12 @@ pub(super) struct Request<'a> {
     pub(super) result: &'a ResolutionResult,
     pub(super) cache: &'a LocalCache,
     pub(super) repos: &'a [Repository],
+    /// What the file being replaced recorded, so a jar that disagrees is never
+    /// written to the store in the first place. The recorder checks the same
+    /// digests, and only one of the two can act before the bytes are published.
+    pub(super) baseline: &'a BTreeMap<String, String>,
+    /// That same file, for the fields a provision learns nothing about.
+    pub(super) previous: Option<&'a Lockfile>,
 }
 
 /// Every tool jar this project's commands will provision.
@@ -96,7 +102,8 @@ pub(super) async fn provision(request: &Request<'_>) -> miette::Result<Provision
     let mut sources = HashMap::new();
     if needs_launcher(request.result) {
         let coord = (JUNIT_PLATFORM_GROUP, JUNIT_PLATFORM_STANDALONE, JUNIT_PLATFORM_VERSION);
-        if let Some(provisioned) = plugins::provision_maven_jar(request.cache, request.repos, coord).await? {
+        let locked = request.baseline.get(&coord_key(coord)).map(String::as_str);
+        if let Some(provisioned) = plugins::provision_maven_jar(request.cache, request.repos, coord, locked).await? {
             if let Some(source) = provisioned.source {
                 sources.insert(coord_key(coord), source);
             }
@@ -591,6 +598,8 @@ koin = \"io.insert-koin:koin-ksp-compiler:2.1.0\"
             result: &result,
             cache: &cache,
             repos: &[],
+            baseline: &NOTHING_RECORDED,
+            previous: None,
         })
         .await
         .expect("having nothing to do is not a failure");

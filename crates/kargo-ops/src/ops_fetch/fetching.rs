@@ -1,6 +1,6 @@
 //! Downloading the jars a resolution needs but the cache does not have.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use kargo_maven::cache::LocalCache;
@@ -23,6 +23,10 @@ pub(super) struct Request<'a> {
     pub(super) repos: &'a [Repository],
     pub(super) cache: &'a LocalCache,
     pub(super) client: &'a Client,
+    /// What the file being replaced recorded, where it recorded anything. A
+    /// repair is what this exists for: the jar it deleted disagreed with this
+    /// digest, and its replacement has to agree with it.
+    pub(super) expected: &'a BTreeMap<String, String>,
 }
 
 /// What a download learned about one artifact.
@@ -58,10 +62,11 @@ pub(super) async fn download_all(request: &Request<'_>, verbose: bool) -> miette
         let client = request.client.clone();
         let cache = request.cache.clone();
         let permit = semaphore.clone();
+        let expected = request.expected.get(&key).cloned();
 
         tasks.spawn(async move {
             let _permit = permit.acquire().await;
-            fetch_one(&client, &repos, &cache, &coord)
+            fetch_one(&client, &repos, &cache, &coord, expected.as_deref())
                 .await
                 .map(|fetched| fetched.map(|fetched| (key, fetched)))
         });
@@ -104,6 +109,7 @@ async fn fetch_one(
     repos: &[Repository],
     cache: &LocalCache,
     coord: &Coord,
+    expected: Option<&str>,
 ) -> miette::Result<Option<Fetched>> {
     let Coord {
         group,
@@ -112,8 +118,79 @@ async fn fetch_one(
         packaging,
     } = coord;
 
-    // Said here rather than at the download, because this is the layer that
-    // knows which coordinate is missing and which cache it is missing from.
+    refuse_before_requesting(cache, coord)?;
+
+    let mut failures = Vec::new();
+    let mut served_other_bytes = false;
+
+    for repo in repos {
+        let url = repo.artifact_url(group, name, version, packaging);
+        match download::artifact(client, repo, &url, &format!("{name}:{version}")).await {
+            Ok(Some(data)) => {
+                kargo_maven::checksum::verify(client, repo, &url, &data).await?;
+
+                // The sidecar above is the repository's own: it says these are
+                // the bytes it meant to serve, not that they are the ones locked.
+                let digest = sha256_bytes(&data);
+                if expected.is_some_and(|locked| locked != digest) {
+                    served_other_bytes = true;
+                    failures.push(format!("{}: served {digest}", repo.name));
+                    continue;
+                }
+
+                cache.put_artifact(group, name, version, packaging, &data)?;
+                unpack_if_android(cache, coord)?;
+                return Ok(Some(Fetched {
+                    checksum: digest,
+                    source: repo.url.clone(),
+                }));
+            }
+            // Not here, or here but unreachable: either way the next
+            // repository gets a turn, and only a clean sweep is a failure.
+            Ok(None) => {}
+            Err(e) => failures.push(format!("{}: {e}", repo.name)),
+        }
+    }
+
+    if served_other_bytes {
+        return Err(kargo_util::errors::KargoError::Checksum {
+            message: format!(
+                "No repository served the {group}:{name}:{version} that Kargo.lock records.\n  \
+                 expected: {}\n  \
+                 served:   {}\n  \
+                 Nothing was cached. Either the artifact was republished under a fixed version or \
+                 a repository is answering for one it does not hold; `kargo update` moves to what \
+                 is published now, and deleting Kargo.lock accepts it at this version.",
+                expected.unwrap_or_default(),
+                failures.join("; ")
+            ),
+        }
+        .into());
+    }
+
+    if !failures.is_empty() {
+        return Err(kargo_util::errors::KargoError::Network {
+            message: format!(
+                "no repository served {group}:{name}:{version} ({})",
+                failures.join("; ")
+            ),
+        }
+        .into());
+    }
+
+    Ok(None)
+}
+
+// Said here rather than at the download, because this is the layer that knows
+// which coordinate is missing and which cache it is missing from.
+fn refuse_before_requesting(cache: &LocalCache, coord: &Coord) -> miette::Result<()> {
+    let Coord {
+        group,
+        artifact: name,
+        version,
+        ..
+    } = coord;
+
     if kargo_util::net::offline() && !cache.has_artifact(group, name, version) {
         // Every directory, not just the store: since the cache became
         // machine-wide a lookup consults the shared store *and* the project's
@@ -131,38 +208,7 @@ async fn fetch_one(
         .into());
     }
 
-    let mut failures = Vec::new();
-
-    for repo in repos {
-        let url = repo.artifact_url(group, name, version, packaging);
-        match download::artifact(client, repo, &url, &format!("{name}:{version}")).await {
-            Ok(Some(data)) => {
-                kargo_maven::checksum::verify(client, repo, &url, &data).await?;
-                cache.put_artifact(group, name, version, packaging, &data)?;
-                unpack_if_android(cache, coord)?;
-                return Ok(Some(Fetched {
-                    checksum: sha256_bytes(&data),
-                    source: repo.url.clone(),
-                }));
-            }
-            // Not here, or here but unreachable: either way the next
-            // repository gets a turn, and only a clean sweep is a failure.
-            Ok(None) => {}
-            Err(e) => failures.push(format!("{}: {e}", repo.name)),
-        }
-    }
-
-    if !failures.is_empty() {
-        return Err(kargo_util::errors::KargoError::Network {
-            message: format!(
-                "no repository served {group}:{name}:{version} ({})",
-                failures.join("; ")
-            ),
-        }
-        .into());
-    }
-
-    Ok(None)
+    Ok(())
 }
 
 fn unpack_if_android(cache: &LocalCache, coord: &Coord) -> miette::Result<()> {
@@ -248,13 +294,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_jar_that_is_not_the_locked_one_is_neither_cached_nor_recorded() {
+        let server = serving(b"not really a jar".to_vec(), "appcompat-1.7.0.jar").await;
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let cache = LocalCache::from_root(tmp.path().to_path_buf());
+        let client = download::build_client().expect("the client builder is given no invalid option");
+
+        let outcome = fetch_one(
+            &client,
+            &repos(&server),
+            &cache,
+            &coord(JAR_PACKAGING),
+            Some("8c25c1bf85d4c0d9c0ea0b1a1c60fcca0b7cdbd9ea4f2b0bf1e7eb0ee2d4b40a"),
+        )
+        .await;
+
+        let Err(err) = outcome else {
+            panic!("a repository answering with other bytes under a fixed version is the case");
+        };
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("8c25c1bf") && rendered.contains(ARTIFACT),
+            "the message names what was expected and of what: {rendered}"
+        );
+        assert!(
+            cache.get_jar(GROUP, ARTIFACT, VERSION, None).is_none(),
+            "and the cache is as it was: publishing first and checking afterwards is how a \
+             rejected download becomes the next command's input"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_jar_matching_the_lockfile_is_cached() {
+        let body = b"not really a jar".to_vec();
+        let server = serving(body.clone(), "appcompat-1.7.0.jar").await;
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let cache = LocalCache::from_root(tmp.path().to_path_buf());
+        let client = download::build_client().expect("the client builder is given no invalid option");
+
+        let fetched = fetch_one(
+            &client,
+            &repos(&server),
+            &cache,
+            &coord(JAR_PACKAGING),
+            Some(&sha256_bytes(&body)),
+        )
+        .await
+        .expect("the bytes are the ones recorded")
+        .expect("and they arrived");
+
+        assert_eq!(
+            fetched.checksum,
+            sha256_bytes(&body),
+            "a repair that satisfies the pin records the same digest it was checked against"
+        );
+        assert!(cache.get_jar(GROUP, ARTIFACT, VERSION, None).is_some());
+    }
+
+    #[tokio::test]
     async fn an_aar_is_downloaded_under_its_own_extension_and_unpacked() {
         let server = serving(archive_bytes(), "appcompat-1.7.0.aar").await;
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let cache = LocalCache::from_root(tmp.path().to_path_buf());
         let client = download::build_client().expect("the client builder is given no invalid option");
 
-        let fetched = fetch_one(&client, &repos(&server), &cache, &coord(AAR_PACKAGING))
+        let fetched = fetch_one(&client, &repos(&server), &cache, &coord(AAR_PACKAGING), None)
             .await
             .expect("the repository serves the archive")
             .expect("and it arrived");
@@ -287,7 +391,7 @@ mod tests {
         let cache = LocalCache::from_root(tmp.path().to_path_buf());
         let client = download::build_client().expect("the client builder is given no invalid option");
 
-        fetch_one(&client, &repos(&server), &cache, &coord(JAR_PACKAGING))
+        fetch_one(&client, &repos(&server), &cache, &coord(JAR_PACKAGING), None)
             .await
             .expect("the repository serves the jar")
             .expect("and it arrived");
@@ -311,7 +415,7 @@ mod tests {
         let cache = LocalCache::from_root(tmp.path().to_path_buf());
         let client = download::build_client().expect("the client builder is given no invalid option");
 
-        let fetched = fetch_one(&client, &repos(&server), &cache, &coord(AAR_PACKAGING))
+        let fetched = fetch_one(&client, &repos(&server), &cache, &coord(AAR_PACKAGING), None)
             .await
             .expect("a 404 sends the caller to the next repository, not to an error");
 
