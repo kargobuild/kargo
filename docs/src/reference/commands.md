@@ -324,8 +324,8 @@ kargo audit [--fail-on <severity>]
 ```
 
 Checks the resolved graph against [OSV](https://osv.dev). `--fail-on` takes
-`low`, `moderate`, `high`, or `critical`; without it a finding is reported and
-the command still succeeds. See
+`low`, `moderate`, `high`, or `critical`; without it a finding is reported, the
+last line says the command was not asked to gate on it, and it succeeds. See
 [Auditing Dependencies](../guide/audit.md).
 
 ## kargo env
