@@ -348,7 +348,7 @@ fn forget_the_launcher(project: &std::path::Path, in_the_store: &std::path::Path
     use kargo_ops::ops_test::{JUNIT_PLATFORM_GROUP, JUNIT_PLATFORM_STANDALONE};
 
     let aside = in_the_store.with_extension("jar.borrowed");
-    let _ = std::fs::rename(in_the_store, &aside);
+    let moved = std::fs::rename(in_the_store, &aside).is_ok();
     let _ = std::fs::remove_dir_all(
         project
             .join(".kargo")
@@ -359,24 +359,32 @@ fn forget_the_launcher(project: &std::path::Path, in_the_store: &std::path::Path
 
     Borrowed {
         store_copy: in_the_store.to_path_buf(),
-        aside,
+        aside: moved.then_some(aside),
     }
 }
 
 /// The launcher moved out of the store for one test, put back when that test
 /// ends however it ends -- a failed assertion and a throttled download
 /// included, which is the whole point of restoring it in `Drop`.
+///
+/// Only what this test moved: `aside` is `None` when there was nothing to move,
+/// because an interrupted earlier run can leave a file at that path, and
+/// restoring one this test does not own would overwrite the launcher the fetch
+/// under test had just downloaded.
 struct Borrowed {
     store_copy: std::path::PathBuf,
-    aside: std::path::PathBuf,
+    aside: Option<std::path::PathBuf>,
 }
 
 impl Drop for Borrowed {
     fn drop(&mut self) {
+        let Some(aside) = self.aside.as_ref() else {
+            return;
+        };
         if let Some(parent) = self.store_copy.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::rename(&self.aside, &self.store_copy);
+        let _ = std::fs::rename(aside, &self.store_copy);
     }
 }
 
