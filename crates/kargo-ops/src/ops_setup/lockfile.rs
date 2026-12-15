@@ -16,7 +16,8 @@ use kargo_util::errors::KargoError;
 ///
 /// # Errors
 ///
-/// `KargoError::Manifest` if the manifest cannot be read, whatever a
+/// `KargoError::Manifest` if the manifest cannot be read, `KargoError::Lockfile`
+/// if `Kargo.lock` is in a newer format than this build reads, whatever a
 /// re-resolve reports, and `KargoError::Checksum` if a cached JAR does not
 /// match what the lockfile records.
 pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
@@ -26,6 +27,11 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     }
 
     let lockfile_path = project_dir.join("Kargo.lock");
+    // Ahead of the staleness check, which cannot tell a file it must not read
+    // from one it must replace: a newer format reads as unparseable, and
+    // re-resolving would overwrite it.
+    kargo_core::lockfile::supported(&lockfile_path)?;
+
     if needs_resolve(project_dir, &manifest, &lockfile_path) {
         crate::ops_fetch::fetch(project_dir, &crate::ops_fetch::FetchOptions::default()).await?;
     }
@@ -184,6 +190,47 @@ mod tests {
             .join(format!("{name}-{version}.jar"));
         write(&jar, JAR_BYTES);
         kargo_util::hash::sha256_file_streaming(&jar).expect("the cached JAR is readable")
+    }
+
+    /// A project whose lockfile claims a newer Kargo wrote it.
+    ///
+    /// The dependency is what gets the check past the early return, and the
+    /// manifest and the lockfile agree about it, so nothing but the version
+    /// stands between this project and a build.
+    fn project_locked_by_a_newer_kargo(dir: &Path) -> std::path::PathBuf {
+        write(
+            &dir.join("Kargo.toml"),
+            format!("{MANIFEST}[dependencies]\nlib = \"com.example:lib:1.0.0\"\n").as_bytes(),
+        );
+        let lockfile_path = dir.join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"99.0.0\"\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n",
+        );
+        cache_jar(dir, "com.example", "lib", "1.0.0");
+        lockfile_path
+    }
+
+    #[tokio::test]
+    async fn a_lockfile_from_a_newer_kargo_stops_the_build() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = project_locked_by_a_newer_kargo(tmp.path());
+        let before = std::fs::read_to_string(&lockfile_path).expect("the file is readable");
+
+        let err = ensure_lockfile(tmp.path())
+            .await
+            .expect_err("building against a file this Kargo cannot read in full is not an option");
+
+        assert!(
+            format!("{err:?}").contains("99.0.0"),
+            "the message names the Kargo that wrote it: {err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&lockfile_path).expect("the file is readable"),
+            before,
+            "and the file stands: re-resolving it away would discard a graph this build cannot \
+             represent, and the newer Kargo would write it back on its next run"
+        );
     }
 
     fn locked(name: &str, checksum: Option<&str>) -> LockedPackage {
