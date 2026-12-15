@@ -70,6 +70,10 @@ const BATCH_SIZE: usize = 1000;
 /// reports, `KargoError::Network` if OSV cannot be reached, and
 /// `KargoError::Resolution` when a finding is at or above `--fail-on`.
 pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<()> {
+    audit_against(project_root, opts, OSV_BATCH_URL).await
+}
+
+async fn audit_against(project_root: &Path, opts: &AuditOptions, osv_url: &str) -> miette::Result<()> {
     let started = Instant::now();
     let manifest_path = project_root.join("Kargo.toml");
     let manifest = Manifest::from_path(&manifest_path)?;
@@ -91,7 +95,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
     let dep_count = scanned.artifacts.len();
     let sp = ui::spinner(&format!("Scanning {dep_count} dependencies for vulnerabilities..."));
 
-    let all_findings = scan_artifacts(&client, OSV_BATCH_URL, &scanned.artifacts, &opts.ignore).await?;
+    let all_findings = scan_artifacts(&client, osv_url, &scanned.artifacts, &opts.ignore).await?;
 
     sp.finish_and_clear();
 
@@ -285,6 +289,9 @@ fn severity_rank(severity: &str) -> u8 {
 mod tests {
     use super::*;
 
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     /// A project with a lockfile whose graph a build would read as it stands.
     fn locked_project(dir: &Path) -> (Manifest, Lockfile) {
         let manifest = Manifest::parse_toml(
@@ -292,6 +299,17 @@ mod tests {
              [dependencies]\nlib = \"com.example:lib:1.0.0\"\n",
         )
         .expect("the fixture manifest is valid TOML");
+        std::fs::write(
+            dir.join("Kargo.toml"),
+            "[package]
+name = \"demo\"
+version = \"0.1.0\"
+kotlin = \"2.3.0\"
+             [dependencies]
+lib = \"com.example:lib:1.0.0\"
+",
+        )
+        .expect("the temp dir is writable");
         let jar = dir
             .join(".kargo")
             .join("dependencies")
@@ -348,6 +366,72 @@ mod tests {
             vec!["com.example:lib:1.0.0".to_string()],
             "a clean scan is evidence about what ships only if it scanned what ships"
         );
+    }
+
+    async fn osv_answering(results: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/querybatch"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(r#"{{"results":[{results}]}}"#)))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn batch_url(server: &MockServer) -> String {
+        format!("{}/v1/querybatch", server.uri())
+    }
+
+    #[tokio::test]
+    async fn a_locked_project_osv_knows_nothing_about_passes() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        locked_project(tmp.path());
+        let server = osv_answering(r#"{"vulns":[]}"#).await;
+
+        audit_against(tmp.path(), &AuditOptions::default(), &batch_url(&server))
+            .await
+            .expect("a locked project with a clean answer needs no repository and finds nothing");
+    }
+
+    #[tokio::test]
+    async fn a_finding_at_the_threshold_fails_the_command() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        locked_project(tmp.path());
+        let server = osv_answering(
+            r#"{"vulns":[{"id":"GHSA-xxxx","summary":"a problem","severity":[{"type":"CVSS_V3","score":"9.8"}]}]}"#,
+        )
+        .await;
+        let opts = AuditOptions {
+            fail_on: Some("high".into()),
+            ignore: Vec::new(),
+        };
+
+        let err = audit_against(tmp.path(), &opts, &batch_url(&server))
+            .await
+            .expect_err("a critical finding is what --fail-on high is for");
+
+        assert!(
+            err.to_string().contains("at or above `high`"),
+            "the failure has to name the threshold that was crossed: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ignored_advisory_does_not_fail_the_command() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        locked_project(tmp.path());
+        let server = osv_answering(
+            r#"{"vulns":[{"id":"GHSA-xxxx","summary":"a problem","severity":[{"type":"CVSS_V3","score":"9.8"}]}]}"#,
+        )
+        .await;
+        let opts = AuditOptions {
+            fail_on: Some("high".into()),
+            ignore: vec!["GHSA-xxxx".into()],
+        };
+
+        audit_against(tmp.path(), &opts, &batch_url(&server))
+            .await
+            .expect("an advisory the project ignores cannot fail it either");
     }
 
     fn finding(id: &str, severity: &str) -> Finding {
