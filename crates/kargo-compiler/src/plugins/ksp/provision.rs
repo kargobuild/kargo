@@ -218,7 +218,7 @@ async fn download(hosts: &Hosts<'_>, ksp_version: &str) -> miette::Result<Option
         return Ok(None);
     };
 
-    let Some(expected) = published_digest(&client, &github, hosts, ksp_version).await else {
+    let Some(expected) = published_digest(&client, &github, hosts, ksp_version).await? else {
         ui::status_warn(
             "Warning",
             &format!("KSP {ksp_version}: GitHub published no digest to check the archive against"),
@@ -245,20 +245,32 @@ async fn download(hosts: &Hosts<'_>, ksp_version: &str) -> miette::Result<Option
 // What the release says its own asset hashes to, which is the only record of
 // these bytes there is: the version comes from the manifest, so Kargo cannot
 // carry a digest for it, and a GitHub release has no sidecar beside the file
-// the way a Maven repository does. `None` leaves the archive unchecked rather
-// than refused -- the API is rate limited per address and answers an
-// unauthenticated caller sixty times an hour -- which is the same call
-// `checksum::verify` makes for a repository that publishes no sidecar.
+// the way a Maven repository does.
+//
+// `Ok(None)` is metadata that carries no digest, which leaves the archive
+// unchecked -- the same call `checksum::verify` makes for a repository that
+// publishes no sidecar. Metadata that cannot be read or parsed is an error
+// rather than an absent digest, for the same reason: a check that disappears
+// when the request behind it fails is one nobody can rely on, and these jars go
+// into a store that is read by path afterwards and never hashed again.
 async fn published_digest(
     client: &reqwest::Client,
     repo: &Repository,
     hosts: &Hosts<'_>,
     ksp_version: &str,
-) -> Option<String> {
+) -> miette::Result<Option<String>> {
     let url = format!("{}/repos/google/ksp/releases/tags/{ksp_version}", hosts.api);
-    let body = kargo_maven::download::text(client, repo, &url).await.ok()??;
-    let release: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Some(body) = kargo_maven::download::text(client, repo, &url).await? else {
+        return Ok(None);
+    };
+    let release: serde_json::Value = serde_json::from_str(&body).map_err(|e| KargoError::Network {
+        message: format!("The KSP release metadata at {url} did not parse: {e}"),
+    })?;
 
+    Ok(archive_digest(&release))
+}
+
+fn archive_digest(release: &serde_json::Value) -> Option<String> {
     release
         .get("assets")?
         .as_array()?
@@ -635,6 +647,55 @@ mod tests {
         .expect("so it is returned");
 
         assert_eq!(got, archive, "the checked bytes are the ones installed");
+    }
+
+    #[tokio::test]
+    async fn metadata_that_cannot_be_read_is_not_an_absent_digest() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/google/ksp/releases/download/{VERSION}/artifacts.zip")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/google/ksp/releases/tags/{VERSION}")))
+            .respond_with(ResponseTemplate::new(503).insert_header("retry-after", "0"))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+
+        download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect_err("a check that disappears when its own request fails is one nobody can rely on");
+    }
+
+    #[tokio::test]
+    async fn metadata_that_is_not_json_is_not_an_absent_digest() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let server = serving(&archive, "<html>not the API you were looking for</html>").await;
+        let uri = server.uri();
+
+        let err = download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect_err("metadata this cannot read is not metadata saying there is nothing to check");
+
+        assert!(
+            format!("{err:?}").contains("did not parse"),
+            "and it has to say that is what happened: {err:?}"
+        );
     }
 
     /// GitHub computes these itself, so one it has not is unexpected rather
