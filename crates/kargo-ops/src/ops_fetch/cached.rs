@@ -67,8 +67,13 @@ pub(crate) fn baseline(lockfile: Option<&Lockfile>, path: &Path) -> Baseline {
 /// digest is no licence to empty it for every other checkout. So the next step
 /// is the operator's, and they need to be told which of the two places a lookup
 /// consults the bytes came from.
-pub(crate) fn contradiction(expected: Option<&String>, key: &str, hash: &str, at: &Path) -> Option<KargoError> {
-    let expected = expected.filter(|digest| !digest.is_empty())?;
+pub(crate) fn contradiction(
+    baseline: &BTreeMap<String, String>,
+    key: &str,
+    hash: &str,
+    at: &Path,
+) -> Option<KargoError> {
+    let expected = recorded_digest(baseline, key)?;
     if expected == hash {
         return None;
     }
@@ -84,6 +89,18 @@ pub(crate) fn contradiction(expected: Option<&String>, key: &str, hash: &str, at
             at.display()
         ),
     })
+}
+
+/// The digest a baseline records for `key`, if it records one.
+///
+/// A recorded empty string is not a digest. `Kargo.lock` accepts `checksum = ""`
+/// and every reader of a baseline has to agree on what it means, or bytes get
+/// checked against a value the rest of the fetch treats as absent.
+pub(crate) fn recorded_digest<'a>(baseline: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    baseline
+        .get(key)
+        .map(String::as_str)
+        .filter(|digest| !digest.is_empty())
 }
 
 /// The checksums a previous resolution recorded, which this one verifies
@@ -170,7 +187,7 @@ impl<'a> Survey<'a> {
 
         for ((artifact, jar), hash) in self.cached.into_iter().zip(hashes) {
             let key = coord_key(artifact);
-            if is_intact(baseline.digests().get(&key), &hash) {
+            if is_intact(recorded_digest(baseline.digests(), &key), &hash) {
                 verified.up_to_date += 1;
                 if !hash.is_empty() {
                     verified.checksums.insert(key, hash);
@@ -182,7 +199,7 @@ impl<'a> Survey<'a> {
             // jar's: the only question left is whether this baseline licenses
             // doing something about it.
             if let Baseline::Recovered(digests) = baseline {
-                if let Some(refusal) = contradiction(digests.get(&key), &key, &hash, &jar) {
+                if let Some(refusal) = contradiction(digests, &key, &hash, &jar) {
                     return Err(refusal.into());
                 }
             }
@@ -198,11 +215,8 @@ impl<'a> Survey<'a> {
 
 // With no prior checksum there is nothing to contradict, so the jar is trusted:
 // that is a first fetch, not a mismatch.
-fn is_intact(locked: Option<&String>, actual: &str) -> bool {
-    match locked {
-        Some(expected) if !expected.is_empty() => expected == actual,
-        _ => true,
-    }
+fn is_intact(locked: Option<&str>, actual: &str) -> bool {
+    locked.is_none_or(|expected| expected == actual)
 }
 
 #[cfg(test)]
@@ -282,7 +296,7 @@ mod tests {
     fn a_cached_jar_matching_the_baseline_contradicts_nothing() {
         assert!(
             contradiction(
-                digests(DIGEST).get("com.example:lib:1.0.0"),
+                &digests(DIGEST),
                 "com.example:lib:1.0.0",
                 DIGEST,
                 Path::new("lib-1.0.0.jar")
@@ -295,7 +309,7 @@ mod tests {
     #[test]
     fn a_cached_jar_contradicting_the_baseline_is_named_with_both_digests() {
         let err = contradiction(
-            digests(DIGEST).get("com.example:lib:1.0.0"),
+            &digests(DIGEST),
             "com.example:lib:1.0.0",
             "deadbeef",
             Path::new("/store/com/example/lib/1.0.0/lib-1.0.0.jar"),
@@ -317,7 +331,7 @@ mod tests {
     fn a_coordinate_the_baseline_does_not_name_contradicts_nothing() {
         assert!(
             contradiction(
-                None,
+                &digests(DIGEST),
                 "com.example:other:2.0.0",
                 "deadbeef",
                 Path::new("other-2.0.0.jar")
@@ -329,16 +343,22 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_baseline_entry_contradicts_nothing() {
-        assert!(
-            contradiction(
-                Some(&String::new()),
-                "com.example:lib:1.0.0",
-                "deadbeef",
-                Path::new("lib.jar")
-            )
-            .is_none(),
-            "a package locked without a digest is one whose repository published none"
+    fn an_empty_recorded_checksum_is_no_digest() {
+        let baseline = BTreeMap::from([("com.example:lib:1.0.0".to_string(), String::new())]);
+
+        assert_eq!(
+            recorded_digest(&baseline, "com.example:lib:1.0.0"),
+            None,
+            "a package locked without a digest is one whose repository published none, and              checking bytes against the empty string rejects every one of them"
+        );
+    }
+
+    #[test]
+    fn a_recorded_checksum_is_what_bytes_are_checked_against() {
+        assert_eq!(
+            recorded_digest(&digests(DIGEST), "com.example:lib:1.0.0"),
+            Some(DIGEST),
+            "the digest a lockfile records is the one a fetch has to use"
         );
     }
 
@@ -351,22 +371,14 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_locked_checksum_is_trusted() {
-        assert!(
-            is_intact(Some(&String::new()), "abc"),
-            "a lockfile entry with no checksum recorded cannot contradict anything"
-        );
-    }
-
-    #[test]
     fn a_matching_checksum_is_intact() {
-        assert!(is_intact(Some(&"abc".to_string()), "abc"));
+        assert!(is_intact(Some("abc"), "abc"));
     }
 
     #[test]
     fn a_differing_checksum_is_not_intact() {
         assert!(
-            !is_intact(Some(&"abc".to_string()), "def"),
+            !is_intact(Some("abc"), "def"),
             "a jar that no longer hashes to what was locked must not be reused"
         );
     }

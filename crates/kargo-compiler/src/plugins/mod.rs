@@ -25,6 +25,7 @@ use kargo_core::dependency::Dependency;
 use kargo_core::manifest::Manifest;
 use kargo_maven::cache::LocalCache;
 use kargo_maven::repository::Repository;
+use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
 /// Shared context for annotation processing invocations (KSP2, KSP1, KAPT).
@@ -137,13 +138,17 @@ fn parse_processor(name: &str, dep: &Dependency, kind: ProcessorKind) -> Option<
 ///
 /// # Errors
 ///
-/// As [`provision_maven_jar`].
+/// As [`provision_maven_jar`], which this passes no expected digest: the jars
+/// it fetches -- the KSP toolchain, a compiler plugin -- are in no lockfile, so
+/// there is nothing recorded for them to disagree with.
 pub async fn ensure_maven_jar(
     cache: &LocalCache,
     repos: &[Repository],
     coord: (&str, &str, &str),
 ) -> miette::Result<Option<PathBuf>> {
-    Ok(provision_maven_jar(cache, repos, coord).await?.map(|jar| jar.path))
+    Ok(provision_maven_jar(cache, repos, coord, None)
+        .await?
+        .map(|jar| jar.path))
 }
 
 /// A tool jar in the cache, and where this call learned it came from.
@@ -163,32 +168,62 @@ pub struct Provisioned {
 /// scope, and `source` is one of the two fields that recording it exists to
 /// fill in.
 ///
+/// `expected` is the digest the project already records for this jar, which
+/// the bytes are checked against before they reach the cache. An empty string
+/// is no digest, the way a lockfile's own readers take it.
+///
 /// # Errors
 ///
-/// `KargoError::Network` if a repository could not be reached, or
-/// `KargoError::Io` if the jar arrived but cannot be cached. A jar no
-/// repository has is `Ok(None)` and a warning.
+/// `KargoError::Checksum` if every repository that has the jar served
+/// something other than `expected`, `KargoError::Network` if a repository
+/// could not be reached, or `KargoError::Io` if the jar arrived but cannot be
+/// cached. A jar no repository has is `Ok(None)` and a warning.
 pub async fn provision_maven_jar(
     cache: &LocalCache,
     repos: &[Repository],
     coord: (&str, &str, &str),
+    expected: Option<&str>,
 ) -> miette::Result<Option<Provisioned>> {
     let (group, artifact, version) = coord;
+    let expected = expected.filter(|digest| !digest.is_empty());
     if let Some(path) = cache.get_jar(group, artifact, version, None) {
         return Ok(Some(Provisioned { path, source: None }));
     }
 
     let client = kargo_maven::download::build_client()?;
     let label = format!("{artifact}:{version}");
+    let mut served = Vec::new();
 
     for repo in repos {
         let url = repo.jar_url(group, artifact, version, None);
         if let Some(data) = kargo_maven::download::artifact(&client, repo, &url, &label).await? {
+            // A later command takes this jar by path without hashing it, so the
+            // store is the wrong place to learn the bytes are not the locked ones.
+            let digest = kargo_util::hash::sha256_bytes(&data);
+            if expected.is_some_and(|locked| locked != digest) {
+                served.push(format!("{}: served {digest}", repo.name));
+                continue;
+            }
+
             return Ok(Some(Provisioned {
                 path: cache.put_jar(group, artifact, version, None, &data)?,
                 source: Some(repo.url.clone()),
             }));
         }
+    }
+
+    if !served.is_empty() {
+        return Err(KargoError::Checksum {
+            message: format!(
+                "No repository served the {group}:{artifact}:{version} that Kargo.lock records.\n  \
+                 expected: {}\n  \
+                 served:   {}\n  \
+                 Nothing was cached.",
+                expected.unwrap_or_default(),
+                served.join("; ")
+            ),
+        }
+        .into());
     }
 
     ui::status_warn("Warning", &format!("JAR not found: {group}:{artifact}:{version}"));

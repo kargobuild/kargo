@@ -301,13 +301,29 @@ fn fetch_repairs_a_tampered_jar_and_then_verifies() {
 /// The cache is thinned rather than relocated: `KARGO_HOME` also holds the
 /// toolchains, so a cold one would download a JDK and a Kotlin distribution to
 /// assert something about one jar.
-#[test]
-fn fetch_acquires_the_junit_launcher_so_test_runs_offline() {
+#[tokio::test]
+async fn fetch_acquires_the_junit_launcher_so_test_runs_offline() {
     require_e2e!("fetch_acquires_the_junit_launcher_so_test_runs_offline");
 
     let project = copy_sample("jvm-sample");
     let launcher = launcher_jar(project.path());
+    let real = std::fs::read(&launcher).ok();
     let _borrowed = forget_the_launcher(project.path(), &launcher);
+
+    // Served from here rather than from Maven Central. This is the one test
+    // that empties the launcher's slot on purpose, so it was the only one
+    // paying for a download of it on every run -- and a throttled download
+    // failed a test about what `fetch` acquires, which is not what it is
+    // asserting. A store with no copy to serve has nothing to put behind the
+    // mock and falls through to the repositories the sample already names.
+    let _served = match &real {
+        Some(jar) => {
+            let server = serving_the_launcher(jar).await;
+            ahead_of_the_others(project.path(), &server.uri());
+            Some(server)
+        }
+        None => None,
+    };
 
     kargo_ok(project.path(), &["fetch"]);
 
@@ -322,6 +338,43 @@ fn fetch_acquires_the_junit_launcher_so_test_runs_offline() {
         run.combined().contains("test result: ok"),
         "after a fetch there is nothing left for a test run to download:\n{}",
         run.combined()
+    );
+}
+
+/// A repository serving the real launcher at its Maven layout, and 404 for
+/// everything else -- which sends every other coordinate on to the repositories
+/// the manifest already had, where the warm cache answers for them anyway.
+async fn serving_the_launcher(jar: &[u8]) -> wiremock::MockServer {
+    use kargo_ops::ops_test::{JUNIT_PLATFORM_GROUP, JUNIT_PLATFORM_STANDALONE, JUNIT_PLATFORM_VERSION};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let at = format!(
+        "/{}/{JUNIT_PLATFORM_STANDALONE}/{JUNIT_PLATFORM_VERSION}/\
+         {JUNIT_PLATFORM_STANDALONE}-{JUNIT_PLATFORM_VERSION}.jar",
+        JUNIT_PLATFORM_GROUP.replace('.', "/")
+    );
+
+    Mock::given(method("GET"))
+        .and(path(at))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jar.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Declare `url` as a repository of this project's, which puts it ahead of the
+/// Maven Central every manifest gets by default.
+fn ahead_of_the_others(project: &std::path::Path, url: &str) {
+    let manifest = project.join("Kargo.toml");
+    support::write(
+        &manifest,
+        &format!("{}\n[repositories]\nserved-here = \"{url}\"\n", read(&manifest)),
     );
 }
 
