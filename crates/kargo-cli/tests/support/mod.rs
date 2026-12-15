@@ -338,14 +338,24 @@ fn archive(jar: &Path) -> zip::ZipArchive<fs::File> {
     zip::ZipArchive::new(file).unwrap_or_else(|e| panic!("read {} as a jar: {e}", jar.display()))
 }
 
-/// Read a lockfile with its line endings normalized.
+/// Read a lockfile with its line endings normalized and `kargo-version`
+/// dropped.
 ///
 /// Kargo writes `\n`, but `core.autocrlf=true` is the common Windows default
 /// and rewrites the committed file to `\r\n` on checkout. Comparing raw bytes
 /// would fail on every Windows developer's machine for a reason that has
 /// nothing to do with the lockfile's contents.
+///
+/// `kargo-version` records which Kargo wrote the file, so a release would
+/// otherwise show up as a diff in every committed sample while saying nothing
+/// about the resolution being compared.
 pub fn lockfile_text(path: &Path) -> String {
-    read(path).replace("\r\n", "\n")
+    read(path)
+        .replace("\r\n", "\n")
+        .lines()
+        .filter(|line| !line.starts_with("kargo-version = "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The Android SDK root, from the environment variables Kargo itself reads.

@@ -454,6 +454,109 @@ fn a_lockfile_without_the_field_still_parses() {
     assert_eq!(parsed.package[0].packaging(), "jar");
 }
 
+fn lock_written_by(version: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let path = tmp.path().join("Kargo.lock");
+    let text = format!(
+        "kargo-version = \"{version}\"\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n"
+    );
+    std::fs::write(&path, text).expect("the temp dir is writable");
+    (tmp, path)
+}
+
+#[test]
+fn a_written_lockfile_records_the_kargo_that_wrote_it() {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let path = tmp.path().join("Kargo.lock");
+
+    Lockfile::generate(vec![], Vec::new())
+        .write_to(&path)
+        .expect("the temp dir is writable");
+
+    let text = std::fs::read_to_string(&path).expect("the file is readable");
+    assert!(
+        text.contains(&format!("kargo-version = \"{}\"", kargo_core::lockfile::WRITTEN_BY)),
+        "an older Kargo reading this file has to be able to tell that a newer one wrote it: {text}"
+    );
+    Lockfile::from_path(&path).expect("and what was written is still a lockfile this Kargo reads");
+}
+
+#[test]
+fn a_lockfile_from_an_older_kargo_is_read() {
+    let (_tmp, path) = lock_written_by("0.1.0");
+
+    kargo_core::lockfile::supported(&path).expect("every key an older Kargo wrote, this one knows");
+}
+
+#[test]
+fn a_lockfile_from_a_newer_patch_of_this_release_is_read() {
+    let running: semver::Version = kargo_core::lockfile::WRITTEN_BY
+        .parse()
+        .expect("the crate version is semver");
+    let (_tmp, path) = lock_written_by(&format!("{}.{}.{}", running.major, running.minor, running.patch + 9));
+
+    kargo_core::lockfile::supported(&path).expect(
+        "a fix release changes no shape, so one developer taking it early must not stop the rest \
+         of the team from building",
+    );
+}
+
+#[test]
+fn a_lockfile_from_a_newer_kargo_is_refused() {
+    let running: semver::Version = kargo_core::lockfile::WRITTEN_BY
+        .parse()
+        .expect("the crate version is semver");
+    let newer = format!("{}.{}.0", running.major, running.minor + 1);
+    let (_tmp, path) = lock_written_by(&newer);
+
+    let err = kargo_core::lockfile::supported(&path)
+        .expect_err("reading it would drop whatever it records that this Kargo does not know");
+    let rendered = format!("{err:?}");
+
+    assert!(
+        rendered.contains(&newer) && rendered.contains("kargo self update"),
+        "the message has to name the version that wrote it and the way out: {rendered}"
+    );
+}
+
+/// The version decision has to be made about the bytes that are parsed, not
+/// about a second read of the same path: a writer can replace the file between
+/// the two, and then the check answered for a snapshot nobody used.
+#[test]
+fn reading_a_lockfile_refuses_the_snapshot_it_would_have_parsed() {
+    let (_tmp, path) = lock_written_by("99.0.0");
+
+    let err = Lockfile::from_path(&path).expect_err("the file it read is the file it refused");
+
+    assert!(
+        format!("{err:?}").contains("99.0.0"),
+        "and it says so as a version refusal rather than a parse failure: {err:?}"
+    );
+}
+
+#[test]
+fn a_lockfile_with_no_kargo_version_is_read() {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let path = tmp.path().join("Kargo.lock");
+    std::fs::write(
+        &path,
+        "[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n",
+    )
+    .expect("the temp dir is writable");
+
+    kargo_core::lockfile::supported(&path).expect("a file written before the key existed predates it, nothing more");
+}
+
+#[test]
+fn a_lockfile_that_will_not_parse_is_not_this_check_s_to_refuse() {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let path = tmp.path().join("Kargo.lock");
+    std::fs::write(&path, "this is not TOML [[[").expect("the temp dir is writable");
+
+    kargo_core::lockfile::supported(&path)
+        .expect("the reader that follows reports it, and says parse rather than version");
+}
+
 fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
     Lockfile::generate(
         vec![ResolvedPackageInfo {

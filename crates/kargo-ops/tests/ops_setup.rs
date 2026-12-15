@@ -51,6 +51,22 @@ async fn ensure_lockfile_does_nothing_for_a_project_with_no_dependencies() {
 }
 
 #[tokio::test]
+async fn ensure_lockfile_refuses_a_newer_lockfile_even_with_no_dependencies() {
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    std::fs::write(tmp.path().join("Kargo.toml"), MANIFEST).expect("the temp dir is writable");
+    std::fs::write(tmp.path().join("Kargo.lock"), "kargo-version = \"99.0.0\"\n").expect("the temp dir is writable");
+
+    let err = ensure_lockfile(tmp.path())
+        .await
+        .expect_err("the build reads this file whether or not the manifest declares anything");
+
+    assert!(
+        format!("{err:?}").contains("99.0.0"),
+        "and it says which Kargo wrote it: {err:?}"
+    );
+}
+
+#[tokio::test]
 async fn ensure_lockfile_without_a_manifest_is_an_error() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
 

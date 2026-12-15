@@ -16,17 +16,23 @@ use kargo_util::errors::KargoError;
 ///
 /// # Errors
 ///
-/// `KargoError::Manifest` if the manifest cannot be read, whatever a
+/// `KargoError::Manifest` if the manifest cannot be read, `KargoError::Lockfile`
+/// if `Kargo.lock` is in a newer format than this build reads, whatever a
 /// re-resolve reports, and `KargoError::Checksum` if a cached JAR does not
 /// match what the lockfile records.
 pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
+    let lockfile_path = project_dir.join("Kargo.lock");
+    // Ahead of everything, the early return included: a project that declares
+    // no dependencies still has the build read its lockfile, and a file this
+    // Kargo cannot read in full is not one to read part of.
+    kargo_core::lockfile::supported(&lockfile_path)?;
+
     let manifest = Manifest::from_path(&project_dir.join("Kargo.toml"))?;
     if declares_no_dependencies(&manifest) {
         return Ok(());
     }
 
-    let lockfile_path = project_dir.join("Kargo.lock");
-    if needs_resolve(project_dir, &manifest, &lockfile_path) {
+    if needs_resolve(project_dir, &manifest, &lockfile_path)? {
         crate::ops_fetch::fetch(project_dir, &crate::ops_fetch::FetchOptions::default()).await?;
     }
 
@@ -49,31 +55,38 @@ fn declares_no_dependencies(manifest: &Manifest) -> bool {
         && manifest.target.values().all(|target| target.dependencies.is_empty())
 }
 
-fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) -> bool {
+// Answers whether the lockfile has to be resolved again, and refuses outright
+// the one case where "cannot read it" must not mean "replace it". The check is
+// made here as well as by the caller because the two reads are not the same
+// read: a newer Kargo can publish its own lockfile in between, and this is the
+// answer the `fetch` below acts on.
+fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) -> miette::Result<bool> {
+    kargo_core::lockfile::supported(lockfile_path)?;
+
     let Ok(lockfile) = Lockfile::from_path(lockfile_path) else {
-        return true;
+        return Ok(true);
     };
 
     let declared = crate::ops_fetch::collect_declared_deps(manifest);
     if !lockfile.is_up_to_date(&declared) {
-        return true;
+        return Ok(true);
     }
 
     // Matching versions are not enough once targets are in play: a target
     // added since the lockfile was written has no variant recorded for it, and
     // the per-platform artifacts it needs were never resolved.
     if !lockfile.covers_targets(&kargo_resolver::resolver::target_names(manifest)) {
-        return true;
+        return Ok(true);
     }
     if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
-        return true;
+        return Ok(true);
     }
 
     // An accurate lockfile is still not enough: the build compiles against
     // the JARs themselves, so one missing from the cache means resolving
     // again to fetch it.
     let cache = LocalCache::shared(project_dir);
-    lockfile.package.iter().any(|pkg| is_missing_from_cache(pkg, &cache))
+    Ok(lockfile.package.iter().any(|pkg| is_missing_from_cache(pkg, &cache)))
 }
 
 // Four scopes are exempt, on one rule: a JAR the build itself never opens is
@@ -167,6 +180,12 @@ mod tests {
     /// A well-formed digest that is deliberately not the one of `JAR_BYTES`.
     const WRONG_SHA256: &str = "8c25c1bf85d4c0d9c0ea0b1a1c60fcca0b7cdbd9ea4f2b0bf1e7eb0ee2d4b40a";
 
+    /// [`needs_resolve`] where the file is one this Kargo can read, which is
+    /// every case below but the one that asserts the refusal itself.
+    fn resolving(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) -> bool {
+        needs_resolve(project_dir, manifest, lockfile_path).expect("this Kargo wrote what it reads here")
+    }
+
     fn write(path: &Path, bytes: &[u8]) {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("the temp parent directory is writable");
@@ -184,6 +203,65 @@ mod tests {
             .join(format!("{name}-{version}.jar"));
         write(&jar, JAR_BYTES);
         kargo_util::hash::sha256_file_streaming(&jar).expect("the cached JAR is readable")
+    }
+
+    /// A project whose lockfile claims a newer Kargo wrote it.
+    ///
+    /// The dependency is what gets the check past the early return, and the
+    /// manifest and the lockfile agree about it, so nothing but the version
+    /// stands between this project and a build.
+    fn project_locked_by_a_newer_kargo(dir: &Path) -> std::path::PathBuf {
+        write(
+            &dir.join("Kargo.toml"),
+            format!("{MANIFEST}[dependencies]\nlib = \"com.example:lib:1.0.0\"\n").as_bytes(),
+        );
+        let lockfile_path = dir.join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"99.0.0\"\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n",
+        );
+        cache_jar(dir, "com.example", "lib", "1.0.0");
+        lockfile_path
+    }
+
+    /// The caller checks this too, and the two checks are not redundant: a
+    /// newer Kargo can replace the file between them, and this is the answer
+    /// the fetch acts on.
+    #[test]
+    fn the_staleness_check_refuses_a_newer_lockfile_rather_than_calling_it_stale() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = project_locked_by_a_newer_kargo(tmp.path());
+        let manifest = Manifest::from_path(&tmp.path().join("Kargo.toml")).expect("the fixture manifest is valid");
+
+        let err = needs_resolve(tmp.path(), &manifest, &lockfile_path)
+            .expect_err("stale would mean replace it, which is the one thing this must not do");
+
+        assert!(
+            format!("{err:?}").contains("99.0.0"),
+            "the message names the Kargo that wrote it: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lockfile_from_a_newer_kargo_stops_the_build() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = project_locked_by_a_newer_kargo(tmp.path());
+        let before = std::fs::read_to_string(&lockfile_path).expect("the file is readable");
+
+        let err = ensure_lockfile(tmp.path())
+            .await
+            .expect_err("building against a file this Kargo cannot read in full is not an option");
+
+        assert!(
+            format!("{err:?}").contains("99.0.0"),
+            "the message names the Kargo that wrote it: {err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&lockfile_path).expect("the file is readable"),
+            before,
+            "and the file stands: re-resolving it away would discard a graph this build cannot \
+             represent, and the newer Kargo would write it back on its next run"
+        );
     }
 
     fn locked(name: &str, checksum: Option<&str>) -> LockedPackage {
@@ -292,7 +370,7 @@ mod tests {
         let manifest = Manifest::parse_toml(MANIFEST).expect("the fixture manifest is valid TOML");
 
         assert!(
-            needs_resolve(tmp.path(), &manifest, &tmp.path().join("Kargo.lock")),
+            resolving(tmp.path(), &manifest, &tmp.path().join("Kargo.lock")),
             "there is nothing to read, so the build cannot trust anything yet"
         );
     }
@@ -305,7 +383,7 @@ mod tests {
         let manifest = Manifest::parse_toml(MANIFEST).expect("the fixture manifest is valid TOML");
 
         assert!(
-            needs_resolve(tmp.path(), &manifest, &lockfile_path),
+            resolving(tmp.path(), &manifest, &lockfile_path),
             "an unreadable lockfile is no better than a missing one"
         );
     }
@@ -329,7 +407,7 @@ mod tests {
         cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
 
         assert!(
-            needs_resolve(tmp.path(), &two_target_project(), &lockfile_path),
+            resolving(tmp.path(), &two_target_project(), &lockfile_path),
             "the package names no targets, which means every target the project had when the file \
              was written, so only the file's own target set can say that the one added since was \
              never resolved for"
@@ -344,7 +422,7 @@ mod tests {
         cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
 
         assert!(
-            !needs_resolve(tmp.path(), &two_target_project(), &lockfile_path),
+            !resolving(tmp.path(), &two_target_project(), &lockfile_path),
             "both targets were resolved for and the JAR is cached, so re-resolving would cost a \
              network round trip per direct dependency for nothing"
         );
