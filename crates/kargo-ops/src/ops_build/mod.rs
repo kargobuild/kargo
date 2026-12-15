@@ -491,7 +491,10 @@ mod tests {
             BuildContext {
                 project_dir: root.to_path_buf(),
                 manifest,
-                lockfile: Lockfile { package: vec![] },
+                lockfile: Lockfile {
+                    targets: Vec::new(),
+                    package: vec![],
+                },
                 preflight,
                 config: kargo_core::config::Global::default(),
                 target: KotlinTarget::Jvm,

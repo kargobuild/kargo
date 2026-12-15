@@ -28,6 +28,7 @@ fn locked(group: &str, name: &str) -> kargo_core::lockfile::LockedPackage {
         targets: vec![],
         packaging: None,
         dependencies: vec![],
+        selection: None,
     }
 }
 
@@ -41,6 +42,7 @@ fn detect_compiler_plugins_adds_serialization_once() {
     write(&plugin_jar, "jar");
 
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![locked("org.jetbrains.kotlinx", "kotlinx-serialization-json")],
     };
     let mut args = Vec::new();
@@ -62,6 +64,7 @@ fn detect_compiler_plugins_is_quiet_without_a_serialization_dependency() {
         "jar",
     );
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![locked("org.jetbrains.kotlinx", "kotlinx-coroutines-core")],
     };
 
@@ -78,6 +81,7 @@ fn detect_compiler_plugins_is_quiet_without_a_serialization_dependency() {
 fn detect_compiler_plugins_is_quiet_when_the_plugin_jar_is_absent() {
     let tmp = tempfile::tempdir().expect("a temp dir is available");
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![locked("org.jetbrains.kotlinx", "kotlinx-serialization-core")],
     };
 

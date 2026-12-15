@@ -7,6 +7,8 @@
 
 use std::collections::HashSet;
 
+use kargo_core::lockfile::Selection;
+use kargo_core::target::KotlinTarget;
 use kargo_maven::pom::{Dependency, Pom};
 
 /// One coordinate waiting to be resolved, with the context it inherited.
@@ -18,6 +20,15 @@ pub(super) struct QueueEntry {
     pub depth: usize,
     pub parent_key: Option<String>,
     pub exclusions: HashSet<String>,
+    /// The targets this coordinate is being resolved for. Narrows when a
+    /// multiplatform dependency sends them to different platform artifacts.
+    pub targets: Vec<KotlinTarget>,
+    /// What variant selection decided, where it is what named this
+    /// coordinate.
+    pub selection: Option<Selection>,
+    /// How many redirects led here, which is what bounds a module pointing at
+    /// a module pointing back.
+    pub hops: usize,
 }
 
 /// Why the version about to be visited is not the one the POM asked for.
@@ -90,6 +101,45 @@ impl QueueEntry {
 
     pub fn coord_key(&self) -> String {
         format!("{}:{}:{}", self.group, self.artifact, self.version)
+    }
+
+    /// The coordinate whose declaration this entry answers, across however
+    /// many redirects led to it.
+    ///
+    /// A chain's intermediate coordinate is not what the manifest or a POM
+    /// named, so recording it would leave a freshness check unable to
+    /// recognise the declaration it came from.
+    pub fn declared_at(&self) -> String {
+        self.selection
+            .as_ref()
+            .map_or_else(|| self.coord_key(), |selection| selection.from.clone())
+    }
+
+    /// The same request, at the version resolution settled on.
+    pub fn at_version(self, version: String) -> Self {
+        Self { version, ..self }
+    }
+
+    /// The same request, serving only the targets that stayed here.
+    ///
+    /// The variants go with them: a selection recorded for a target that
+    /// resolved somewhere else describes a different artifact.
+    pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
+        let selection = self.selection.map(|selection| Selection {
+            variants: targets
+                .iter()
+                .filter_map(|target| {
+                    let name = target.to_string();
+                    Some((name.clone(), selection.variants.get(&name)?.clone()))
+                })
+                .collect(),
+            ..selection
+        });
+        Self {
+            targets,
+            selection,
+            ..self
+        }
     }
 }
 

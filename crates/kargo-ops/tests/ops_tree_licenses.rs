@@ -86,6 +86,8 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         source: "mock".into(),
         checksum: None,
         dependencies: vec![],
+        targets: vec![],
+        selection: None,
     }
 }
 

@@ -84,7 +84,7 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
     // and a build does not fetch dev-dependencies, so anything
     // this fetch brings in has to be assembled in.
     if ensure_dev_dependencies(project_dir, &build).await? {
-        build.classpath = kargo_compiler::classpath::assemble(project_dir, &build.lockfile);
+        build.classpath = kargo_compiler::classpath::assemble(project_dir, build.target, &build.lockfile);
     }
 
     let config = crate::ops_setup::load_config();
@@ -133,7 +133,7 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
 // indistinguishable from a hang.
 async fn ensure_dev_dependencies(project_dir: &Path, build: &BuildResult) -> miette::Result<bool> {
     let spinner = ui::spinner("Fetching test dependencies...");
-    let fetched = jars::ensure_dev_dependencies(project_dir, &build.manifest, &build.lockfile).await;
+    let fetched = jars::ensure_dev_dependencies(project_dir, &build.manifest, &build.lockfile, build.target).await;
     spinner.finish_and_clear();
     fetched
 }
@@ -231,7 +231,10 @@ mod tests {
                 // the main output a test unit compiles against.
                 discovered: kargo_compiler::source_set_discovery::discover(root, &manifest),
                 manifest,
-                lockfile: Lockfile { package: vec![] },
+                lockfile: Lockfile {
+                    targets: Vec::new(),
+                    package: vec![],
+                },
                 preflight: PreflightResult {
                     jdk: kargo_toolchain::sdk::JdkInfo {
                         home: root.join("jdk"),

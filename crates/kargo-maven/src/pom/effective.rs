@@ -36,6 +36,20 @@ pub struct Source<'a> {
     cache: &'a LocalCache,
 }
 
+/// A POM and the repository that served it.
+pub struct Served<'a> {
+    /// The POM itself.
+    pub pom: Pom,
+    /// The repository it was fetched from, which is the one a file published
+    /// beside it should be read from too: a POM says a `.module` exists, not
+    /// which repository is entitled to answer with one.
+    ///
+    /// `None` when the cache answered. A cached file records no repository,
+    /// and the store is machine-wide, so the fetch that put it there may have
+    /// been another checkout's.
+    pub repository: Option<&'a Repository>,
+}
+
 impl<'a> Source<'a> {
     /// Read POMs from `repos`, caching them in `cache`.
     pub fn new(client: &'a Client, repos: &'a [Repository], cache: &'a LocalCache) -> Self {
@@ -53,8 +67,15 @@ impl<'a> Source<'a> {
     /// one erroring is not the end of the search, since a mirror further down
     /// the list may have the POM. The message names all of them.
     pub async fn raw(&self, group: &str, artifact: &str, version: &str) -> miette::Result<Option<Pom>> {
+        Ok(self
+            .served_raw(group, artifact, version)
+            .await?
+            .map(|served| served.pom))
+    }
+
+    async fn served_raw(&self, group: &str, artifact: &str, version: &str) -> miette::Result<Option<Served<'a>>> {
         if let Some(pom) = self.cache.get_pom(group, artifact, version) {
-            return Ok(Some(pom));
+            return Ok(Some(Served { pom, repository: None }));
         }
 
         // A repository that errors is not the end of the search: a mirror two
@@ -64,7 +85,12 @@ impl<'a> Source<'a> {
         let mut failures = Vec::new();
         for repo in self.repos {
             match self.cache.fetch_pom(self.client, repo, group, artifact, version).await {
-                Ok(Some(pom)) => return Ok(Some(pom)),
+                Ok(Some(pom)) => {
+                    return Ok(Some(Served {
+                        pom,
+                        repository: Some(repo),
+                    }))
+                }
                 Ok(None) => {}
                 Err(e) => failures.push(format!("{}: {e}", repo.name)),
             }
@@ -93,11 +119,21 @@ impl<'a> Source<'a> {
     ///
     /// As [`lineage`](Self::lineage).
     pub async fn resolve(&self, group: &str, artifact: &str, version: &str) -> miette::Result<Option<Pom>> {
-        let Some(mut pom) = self.lineage(group, artifact, version).await? else {
+        Ok(self.served(group, artifact, version).await?.map(|served| served.pom))
+    }
+
+    /// As [`resolve`](Self::resolve), naming the repository that served the
+    /// POM so a file published beside it is read from the same one.
+    ///
+    /// # Errors
+    ///
+    /// As [`resolve`](Self::resolve).
+    pub async fn served(&self, group: &str, artifact: &str, version: &str) -> miette::Result<Option<Served<'a>>> {
+        let Some(mut served) = self.served_lineage(group, artifact, version).await? else {
             return Ok(None);
         };
-        self.merge_imports(&mut pom).await?;
-        Ok(Some(pom))
+        self.merge_imports(&mut served.pom).await?;
+        Ok(Some(served))
     }
 
     /// Fetch a POM with its parent chain applied: the ancestors' properties,
@@ -118,15 +154,22 @@ impl<'a> Source<'a> {
     /// As [`raw`](Self::raw). A parent no repository has ends the chain with a
     /// warning rather than an error.
     pub async fn lineage(&self, group: &str, artifact: &str, version: &str) -> miette::Result<Option<Pom>> {
-        let Some(mut pom) = self.raw(group, artifact, version).await? else {
+        Ok(self
+            .served_lineage(group, artifact, version)
+            .await?
+            .map(|served| served.pom))
+    }
+
+    async fn served_lineage(&self, group: &str, artifact: &str, version: &str) -> miette::Result<Option<Served<'a>>> {
+        let Some(mut served) = self.served_raw(group, artifact, version).await? else {
             return Ok(None);
         };
 
-        for ancestor in self.ancestors(&pom).await? {
-            pom.apply_parent(&ancestor);
+        for ancestor in self.ancestors(&served.pom).await? {
+            served.pom.apply_parent(&ancestor);
         }
-        pom.resolve_properties();
-        Ok(Some(pom))
+        served.pom.resolve_properties();
+        Ok(Some(served))
     }
 
     // Nearest first, which is the order inheritance has to be applied in for

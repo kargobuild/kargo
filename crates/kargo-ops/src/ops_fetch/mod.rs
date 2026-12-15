@@ -94,6 +94,7 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
             repos: &repos,
             cache: &cache,
             lockfile: existing_lock.as_ref(),
+            pin_versions: true,
             client: &client,
         },
         opts.verbose,
@@ -128,7 +129,7 @@ pub async fn fetch(project_root: &Path, opts: &FetchOptions) -> miette::Result<(
     recorded.extend(tools.packages);
 
     let pruned = prune::stale_artifacts(&cache, &manifest, &result);
-    Lockfile::generate(recorded).write_to(&project_root.join("Kargo.lock"))?;
+    Lockfile::generate(recorded, resolver::target_names(&manifest)).write_to(&project_root.join("Kargo.lock"))?;
 
     report(
         &Summary {

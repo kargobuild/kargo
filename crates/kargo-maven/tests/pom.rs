@@ -240,3 +240,27 @@ fn packaging_is_not_inherited_from_the_parent() {
 
     assert_eq!(pom.packaging(), "jar");
 }
+
+#[test]
+fn the_gradle_metadata_marker_is_read_from_the_published_comment() {
+    let xml = r#"<?xml version="1.0"?>
+<project>
+    <!-- do_not_remove: published-with-gradle-metadata -->
+    <artifactId>kotlinx-coroutines-core</artifactId>
+</project>"#;
+
+    assert!(
+        pom::parse(xml).unwrap().gradle_metadata,
+        "the marker is the publisher's promise that a `.module` file is there, and the only          thing that keeps resolution from asking for one per coordinate"
+    );
+}
+
+#[test]
+fn a_pom_without_the_marker_claims_no_module_metadata() {
+    let xml = r#"<?xml version="1.0"?>
+<project>
+    <artifactId>guava</artifactId>
+</project>"#;
+
+    assert!(!pom::parse(xml).unwrap().gradle_metadata);
+}

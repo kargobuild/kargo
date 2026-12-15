@@ -142,6 +142,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
         repos: &repos,
         cache: &cache,
         lockfile: existing_lock.as_ref(),
+        pin_versions: true,
         client: &client,
     })
     .await?;
@@ -159,7 +160,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
     if all_findings.is_empty() {
         ui::status(
             "Audit",
-            &format!("{dep_count} dependencies — none vulnerable in {took}"),
+            &format!("{dep_count} dependencies resolved fresh — none vulnerable in {took}"),
         );
         return Ok(());
     }
@@ -170,7 +171,7 @@ pub async fn audit(project_root: &Path, opts: &AuditOptions) -> miette::Result<(
     for line in render_report(&all_findings, dep_count) {
         ui::data(&line);
     }
-    ui::status("Audit", &format!("{dep_count} dependencies scanned in {took}"));
+    ui::status("Audit", &format!("{dep_count} resolved dependencies scanned in {took}"));
 
     if let Some(ref threshold) = opts.fail_on {
         if exceeds_threshold(&all_findings, threshold) {
@@ -415,6 +416,8 @@ mod tests {
             source: "central".into(),
             checksum: None,
             dependencies: vec![],
+            targets: vec![],
+            selection: None,
         }
     }
 

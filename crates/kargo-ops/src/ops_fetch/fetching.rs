@@ -122,6 +122,15 @@ async fn fetch_one(
         return Err(kargo_util::net::refuse(&format!("{group}:{name}:{version}"), &cache.searched()).into());
     }
 
+    // Before the first request, not after the response: the coordinate came
+    // from a lockfile, which a `.module` file's redirect wrote.
+    if let Some(part) = kargo_maven::repository::escapes_layout(group, name, version) {
+        return Err(kargo_util::errors::KargoError::MavenMetadata {
+            message: format!("refusing to fetch {group}:{name}:{version}: `{part}` addresses a path of its own"),
+        }
+        .into());
+    }
+
     let mut failures = Vec::new();
 
     for repo in repos {

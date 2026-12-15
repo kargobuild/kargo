@@ -148,6 +148,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> Vec<ResolvedPackageInfo> {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                selection: None,
             }
         })
         .collect()
@@ -250,6 +251,8 @@ mod tests {
                     source: String::new(),
                     checksum: None,
                     dependencies: vec![],
+                    targets: vec![],
+                    selection: None,
                 })
                 .collect(),
             version_requests: std::collections::HashMap::new(),
@@ -374,6 +377,7 @@ mod tests {
     /// A lockfile already recording the launcher, as a previous fetch left it.
     fn previously_locked(checksum: Option<&str>, source: Option<&str>) -> Lockfile {
         Lockfile {
+            targets: Vec::new(),
             package: vec![LockedPackage {
                 name: JUNIT_PLATFORM_STANDALONE.into(),
                 group: JUNIT_PLATFORM_GROUP.into(),
@@ -384,6 +388,7 @@ mod tests {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
+                selection: None,
             }],
         }
     }

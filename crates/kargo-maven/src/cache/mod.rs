@@ -7,11 +7,11 @@
 //! CI cache restored into the workspace -- is still read from.
 
 mod prune;
+mod write;
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use kargo_util::fs::dir_size;
 
@@ -114,7 +114,21 @@ impl LocalCache {
         coordinate_dir(&self.store, group, artifact, version)
     }
 
+    /// The first search root holding `filename` for this coordinate.
+    ///
+    /// For a file the cache has no accessor of its own for; the typed ones
+    /// ([`get_jar`](Self::get_jar), [`get_pom`](Self::get_pom)) say what they
+    /// return.
+    pub fn file(&self, group: &str, artifact: &str, version: &str, filename: &str) -> Option<PathBuf> {
+        self.find(group, artifact, version, filename)
+    }
+
     fn find(&self, group: &str, artifact: &str, version: &str, filename: &str) -> Option<PathBuf> {
+        // A read is bounded by the same rule as a write: `.evil` splits to
+        // `["", "evil"]`, and joining that reads from the filesystem root.
+        if repository::escapes_layout(group, artifact, version).is_some() {
+            return None;
+        }
         std::iter::once(&self.store)
             .chain(&self.overlays)
             .map(|root| coordinate_dir(root, group, artifact, version).join(filename))
@@ -183,8 +197,10 @@ impl LocalCache {
     ///
     /// # Errors
     ///
-    /// `KargoError::Io` if the coordinate's directory cannot be created, or if
-    /// the temporary file cannot be written or renamed into place.
+    /// `KargoError::Fs` if any part of the coordinate would place the file
+    /// outside the store, `KargoError::Io` if the coordinate's directory
+    /// cannot be created, or if the temporary file cannot be written or
+    /// renamed into place.
     pub fn put(
         &self,
         group: &str,
@@ -193,10 +209,11 @@ impl LocalCache {
         filename: &str,
         data: &[u8],
     ) -> miette::Result<PathBuf> {
+        write::contained(group, artifact, version, filename)?;
         let dir = self.artifact_dir(group, artifact, version);
         fs::create_dir_all(&dir).map_err(kargo_util::errors::KargoError::Io)?;
         let path = dir.join(filename);
-        write_whole_or_not_at_all(&path, data)?;
+        write::whole_or_not_at_all(&path, data)?;
         Ok(path)
     }
 
@@ -254,8 +271,11 @@ impl LocalCache {
     ///
     /// # Errors
     ///
-    /// If the download fails, or if the POM arrived but cannot be stored.
-    /// A repository that does not have it is `Ok(None)`, not an error.
+    /// If the download fails, or if the POM arrived but cannot be stored. A
+    /// repository that does not have it is `Ok(None)`, not an error;
+    /// `KargoError::MavenMetadata` for a coordinate that would address a path
+    /// outside the repository's layout, which is refused before the request is
+    /// built rather than after the response arrives.
     pub async fn fetch_pom(
         &self,
         client: &reqwest::Client,
@@ -266,6 +286,16 @@ impl LocalCache {
     ) -> miette::Result<Option<Pom>> {
         if let Some(pom) = self.get_pom(group, artifact, version) {
             return Ok(Some(pom));
+        }
+        if let Some(segment) = repository::escapes_layout(group, artifact, version) {
+            return Err(kargo_util::errors::KargoError::MavenMetadata {
+                message: format!(
+                    "refusing to request {group}:{artifact}:{version}: `{segment}` addresses a \
+                     path outside {}",
+                    repo.url
+                ),
+            }
+            .into());
         }
 
         let url = repo.pom_url(group, artifact, version);
@@ -306,39 +336,6 @@ impl LocalCache {
     /// Total size of the cache directory in bytes.
     pub fn size(&self) -> u64 {
         dir_size(&self.store)
-    }
-}
-
-// The rename is the point: a concurrent reader sees either the file that was
-// already there or the whole of the new one. Same directory, so the rename stays
-// within one filesystem; a name carrying the process id and a counter, so two
-// processes storing the same artifact cannot share a temporary.
-//
-// Windows refuses to rename over a file another process holds open. The
-// destination already being a file of this length is that case rather than a
-// failure: a coordinate names one immutable artifact, so whoever won the race
-// wrote these same bytes.
-fn write_whole_or_not_at_all(path: &Path, data: &[u8]) -> Result<(), kargo_util::errors::KargoError> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    let tmp = path.with_extension(format!(
-        "tmp-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&tmp, data).map_err(kargo_util::errors::KargoError::Io)?;
-
-    match fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            let already_there = fs::metadata(path).is_ok_and(|m| m.len() == data.len() as u64);
-            if already_there {
-                tracing::debug!("{} was written by another process", path.display());
-                return Ok(());
-            }
-            Err(kargo_util::errors::KargoError::Io(e))
-        }
     }
 }
 

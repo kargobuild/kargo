@@ -36,6 +36,8 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         source: "central".into(),
         checksum: None,
         dependencies: vec![],
+        targets: vec![],
+        selection: None,
     }
 }
 
@@ -62,13 +64,17 @@ fn locked(group: &str, name: &str, version: &str, checksum: Option<&str>) -> Loc
         targets: vec![],
         packaging: None,
         dependencies: vec![],
+        selection: None,
     }
 }
 
 fn write_lockfile(project: &Path, packages: Vec<LockedPackage>) {
-    Lockfile { package: packages }
-        .write_to(&project.join("Kargo.lock"))
-        .expect("the temp lockfile is writable");
+    Lockfile {
+        targets: Vec::new(),
+        package: packages,
+    }
+    .write_to(&project.join("Kargo.lock"))
+    .expect("the temp lockfile is writable");
 }
 
 #[test]

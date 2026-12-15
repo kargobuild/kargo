@@ -123,6 +123,7 @@ async fn resolve(server: &MockServer, dependencies: &str, lockfile: Option<&Lock
         repos: &repos,
         cache: &cache,
         lockfile,
+        pin_versions: true,
         client: &client,
     })
     .await
@@ -248,6 +249,7 @@ async fn the_kotlinx_artifacts_are_left_alone() {
 async fn a_lockfile_that_recorded_the_split_is_corrected_rather_than_honoured() {
     let server = repository().await;
     let lockfile = Lockfile {
+        targets: Vec::new(),
         package: vec![
             locked("org.jetbrains.kotlin", "kotlin-stdlib", COROUTINES_KOTLIN),
             locked("org.jetbrains.kotlin", "kotlin-reflect", KTOR_KOTLIN),
@@ -279,5 +281,6 @@ fn locked(group: &str, artifact: &str, version: &str) -> LockedPackage {
         targets: Vec::new(),
         packaging: None,
         dependencies: Vec::new(),
+        selection: None,
     }
 }

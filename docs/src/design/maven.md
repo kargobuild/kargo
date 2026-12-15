@@ -1,6 +1,6 @@
 # Maven Compatibility
 
-> **Status:** 🟢 Reading from Maven repositories is fully implemented. 🟡 Gradle Module Metadata is parsed but not yet used for variant selection. ⚪ Publishing is planned.
+> **Status:** 🟢 Reading from Maven repositories is fully implemented. 🟡 Gradle Module Metadata picks the platform artifact; a variant's own dependency list is not read yet. ⚪ Publishing is planned.
 
 Kargo is a Maven client. It does not define a new package format, run a registry,
 or ask libraries to republish. Anything you can consume from Gradle or Maven, you
@@ -39,13 +39,60 @@ runtime, JVM API, iOS arm64, and so on — with the attributes needed to pick on
 This is how a single coordinate like `io.ktor:ktor-client-core:2.3.0` serves every
 Kotlin platform.
 
-Kargo parses these files where they exist.
+Kargo matches those attributes against each target you build for, so one line in
+your manifest resolves to the right artifact per platform:
 
-> **Status:** 🟡 Parsed, but variant selection does not yet use the attributes.
-> Multiplatform artifacts resolve, with less precision than they eventually will.
+```toml
+[targets.jvm]
+[targets.ios-arm64]
+
+[dependencies]
+# One coordinate. The JVM target compiles against ktor-client-core-jvm, the iOS
+# target against ktor-client-core-iosarm64.
+ktor-client-core = "io.ktor:ktor-client-core:3.1.1"
+```
+
+What rules a variant out is the platform: the Kotlin platform it was built for
+(`jvm`, `js`, `native`, `wasm`), down to the architecture for native and the
+host for wasm, plus the category, so sources and BOMs are never mistaken for the
+library.
+
+What ranks the rest is preference. The API of a dependency is what you compile
+against, so an API variant wins; then the JVM environment, which is how an
+Android build gets a library's Android build where there is one. Where there is
+not — `kotlin-stdlib` publishes one JVM variant for everybody — the Android
+build takes it, the way Gradle does.
+
+`Kargo.lock` records the variant each target took; see the
+[lockfile format](../reference/lockfile.md#packagevariants).
+
+A dependency that publishes no variant your target can use fails the
+resolution, naming the variants it does publish. That is the case a POM alone
+cannot see: a JVM-only library in an iOS build used to resolve and then fail to
+link.
 
 Artifacts without a `.module` file resolve from the POM alone, which is all a
 JVM-only library needs.
+
+What decides whether Kargo looks for one is the POM, not the directory listing:
+Gradle writes a marker into every POM it publishes module metadata beside, and
+Kargo reads that marker the way Gradle does. So a POM-only graph costs one
+request per coordinate as before, and a `.module` published without the marker
+in its POM — which nothing in the Gradle toolchain produces — is not consulted.
+
+Where Kargo looks for it is the repository that served the POM. The file
+decides which artifact the coordinate resolves to, and that is not a question
+another repository in your list gets to answer, however the marker got there. A
+file that does not parse, or that points a variant at a coordinate addressing a
+path of its own, is neither cached nor acted on: the coordinate falls back to
+its POM.
+
+> **Status:** 🟡 Variant selection picks the artifact; a variant's own
+> dependency list is not read yet, so transitive dependencies — and the
+> versions they ask for — come from the POM beside the artifact it selected. A
+> version constraint a library states only in its `.module` file has no effect.
+> If a dependency resolves to a version you did not expect, declare the one you
+> need in `[dependencies]`, where it wins outright.
 
 ## Checksums
 

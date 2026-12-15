@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use kargo_core::lockfile::{LockedPackage, Lockfile};
+use kargo_core::target::KotlinTarget;
 use kargo_maven::aar;
 use kargo_maven::cache::LocalCache;
 
@@ -31,14 +32,19 @@ pub struct Classpath {
     pub aars: Vec<aar::Unpacked>,
 }
 
-/// Build the classpath from the lockfile and local cache.
+/// Build the classpath for one target from the lockfile and local cache.
 ///
 /// Compile-scoped JARs are those with `scope == "compile"` (or no scope).
 /// Test-scoped JARs are those with `scope == "test"`.
 /// Processor-scoped JARs (`ksp`, `kapt`) are excluded from both — they are
 /// only needed during annotation processing which fetches them separately.
 /// The `test_jars` vector contains compile + test JARs.
-pub fn assemble(project_root: &Path, lockfile: &Lockfile) -> Classpath {
+///
+/// A package the lockfile records for particular targets is only on `target`'s
+/// classpath if it names it: a multiplatform dependency resolves to one
+/// artifact per platform, and the other platforms' are not this compiler's to
+/// read.
+pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) -> Classpath {
     let cache = LocalCache::shared(project_root);
     let mut compile_jars = Vec::new();
     let mut test_only_jars = Vec::new();
@@ -48,7 +54,7 @@ pub fn assemble(project_root: &Path, lockfile: &Lockfile) -> Classpath {
 
     for pkg in &lockfile.package {
         let scope = pkg.scope.as_deref().unwrap_or("compile");
-        if scope == kargo_core::lockfile::TOOL_SCOPE {
+        if scope == kargo_core::lockfile::TOOL_SCOPE || !needed_by(pkg, scope, target) {
             continue;
         }
 
@@ -85,6 +91,17 @@ pub fn assemble(project_root: &Path, lockfile: &Lockfile) -> Classpath {
         kapt_jars,
         aars,
     }
+}
+
+// A processor and its transitives run on the JVM whatever the project compiles
+// for, and resolution records them for it, so matching them against an Android
+// or native build's own target would drop the processor from its own classpath.
+fn needed_by(pkg: &LockedPackage, scope: &str, target: KotlinTarget) -> bool {
+    let runs_on = match scope {
+        "ksp" | "kapt" => KotlinTarget::Jvm,
+        _ => target,
+    };
+    pkg.serves(runs_on.kebab_name())
 }
 
 fn compiled_classes(cache: &LocalCache, pkg: &LockedPackage, aars: &mut Vec<aar::Unpacked>) -> Option<PathBuf> {

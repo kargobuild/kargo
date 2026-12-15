@@ -89,6 +89,7 @@ async fn resolved(server: &MockServer) -> Vec<ResolvedArtifact> {
         repos: &repos,
         cache: &cache,
         lockfile: None,
+        pin_versions: true,
         client: &client,
     })
     .await

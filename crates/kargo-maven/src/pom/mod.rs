@@ -45,6 +45,16 @@ pub struct Pom {
     pub modules: Vec<String>,
     /// `<licenses>`, which `kargo audit` reports.
     pub licenses: Vec<License>,
+
+    /// Whether the publisher left the marker saying a `.module` file sits
+    /// beside this POM.
+    ///
+    /// Gradle writes it so that a consumer knows to look for the richer
+    /// metadata without a speculative request for every coordinate, and
+    /// resolution reads it for the same reason: most of Central is POM-only,
+    /// and asking each of them for a file that is not there would double the
+    /// metadata requests a build makes.
+    pub gradle_metadata: bool,
 }
 
 /// Reference to a parent POM.

@@ -38,11 +38,15 @@ pub async fn ensure_lockfile(project_dir: &Path) -> miette::Result<()> {
     Ok(())
 }
 
+// Every section resolution reads, `[target.<name>.dependencies]` included: a
+// project whose only dependency is one target's still has a graph to keep
+// current, and returning early here skipped the whole check for it.
 fn declares_no_dependencies(manifest: &Manifest) -> bool {
     manifest.dependencies.is_empty()
         && manifest.dev_dependencies.is_empty()
         && manifest.ksp.is_empty()
         && manifest.kapt.is_empty()
+        && manifest.target.values().all(|target| target.dependencies.is_empty())
 }
 
 fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) -> bool {
@@ -52,6 +56,16 @@ fn needs_resolve(project_dir: &Path, manifest: &Manifest, lockfile_path: &Path) 
 
     let declared = crate::ops_fetch::collect_declared_deps(manifest);
     if !lockfile.is_up_to_date(&declared) {
+        return true;
+    }
+
+    // Matching versions are not enough once targets are in play: a target
+    // added since the lockfile was written has no variant recorded for it, and
+    // the per-platform artifacts it needs were never resolved.
+    if !lockfile.covers_targets(&kargo_resolver::resolver::target_names(manifest)) {
+        return true;
+    }
+    if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
         return true;
     }
 
@@ -183,6 +197,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }
     }
 
@@ -191,6 +206,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let digest = cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("lib", Some(&digest))],
         };
 
@@ -202,6 +218,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("lib", Some(WRONG_SHA256))],
         };
 
@@ -220,6 +237,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         cache_jar(tmp.path(), "com.example", "no-checksum", "1.0.0");
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![
                 locked("no-checksum", None),
                 locked("blank-checksum", Some("")),
@@ -255,6 +273,20 @@ mod tests {
     }
 
     #[test]
+    fn a_target_specific_dependency_is_enough_to_need_a_lockfile() {
+        let manifest = Manifest::parse_toml(&format!(
+            "{MANIFEST}[target.jvm.dependencies]\nguava = \"com.google.guava:guava:33.0.0-jre\"\n"
+        ))
+        .expect("the fixture manifest is valid TOML");
+
+        assert!(
+            !declares_no_dependencies(&manifest),
+            "resolution reads the section, so a project declaring only there still has a graph \
+             whose freshness and checksums have to be checked"
+        );
+    }
+
+    #[test]
     fn a_missing_lockfile_has_to_be_resolved() {
         let tmp = tempfile::tempdir().expect("a temp dir is available");
         let manifest = Manifest::parse_toml(MANIFEST).expect("the fixture manifest is valid TOML");
@@ -275,6 +307,46 @@ mod tests {
         assert!(
             needs_resolve(tmp.path(), &manifest, &lockfile_path),
             "an unreadable lockfile is no better than a missing one"
+        );
+    }
+
+    fn two_target_project() -> Manifest {
+        Manifest::parse_toml(&format!(
+            "{MANIFEST}[dependencies]\nlib = \"com.example:lib:1.0.0\"\n[targets.jvm]\n[targets.ios-arm64]\n"
+        ))
+        .expect("the fixture manifest is valid TOML")
+    }
+
+    fn lock_resolved_for(targets: &str) -> String {
+        format!("targets = {targets}\n\n[[package]]\nname = \"lib\"\ngroup = \"com.example\"\nversion = \"1.0.0\"\n")
+    }
+
+    #[test]
+    fn a_target_added_since_the_lockfile_was_written_has_to_be_resolved() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(&lockfile_path, lock_resolved_for("[\"jvm\"]").as_bytes());
+        cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
+
+        assert!(
+            needs_resolve(tmp.path(), &two_target_project(), &lockfile_path),
+            "the package names no targets, which means every target the project had when the file \
+             was written, so only the file's own target set can say that the one added since was \
+             never resolved for"
+        );
+    }
+
+    #[test]
+    fn a_lockfile_resolved_for_every_declared_target_stands() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(&lockfile_path, lock_resolved_for("[\"jvm\", \"ios-arm64\"]").as_bytes());
+        cache_jar(tmp.path(), "com.example", "lib", "1.0.0");
+
+        assert!(
+            !needs_resolve(tmp.path(), &two_target_project(), &lockfile_path),
+            "both targets were resolved for and the JAR is cached, so re-resolving would cost a \
+             network round trip per direct dependency for nothing"
         );
     }
 

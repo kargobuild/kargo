@@ -165,6 +165,7 @@ mod tests {
     #[test]
     fn locked_checksums_index_by_full_coordinate_and_skip_entries_without_one() {
         let lockfile = Lockfile {
+            targets: Vec::new(),
             package: vec![
                 kargo_core::lockfile::LockedPackage {
                     name: "guava".into(),
@@ -176,6 +177,7 @@ mod tests {
                     targets: vec![],
                     packaging: None,
                     dependencies: vec![],
+                    selection: None,
                 },
                 kargo_core::lockfile::LockedPackage {
                     name: "no-checksum".into(),
@@ -187,6 +189,7 @@ mod tests {
                     targets: vec![],
                     packaging: None,
                     dependencies: vec![],
+                    selection: None,
                 },
             ],
         };

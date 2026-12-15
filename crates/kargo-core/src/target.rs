@@ -195,6 +195,28 @@ impl KotlinTarget {
         }
     }
 
+    /// The Kotlin/Native target identifier, as the compiler and Gradle Module
+    /// Metadata both spell it. `None` for a target that is not native.
+    pub fn native_name(&self) -> Option<&'static str> {
+        match self {
+            Self::Jvm | Self::Android | Self::Js | Self::WasmJs | Self::WasmWasi => None,
+            Self::IosArm64 => Some("ios_arm64"),
+            Self::IosSimulatorArm64 => Some("ios_simulator_arm64"),
+            Self::IosX64 => Some("ios_x64"),
+            Self::MacosArm64 => Some("macos_arm64"),
+            Self::MacosX64 => Some("macos_x64"),
+            Self::LinuxX64 => Some("linux_x64"),
+            Self::LinuxArm64 => Some("linux_arm64"),
+            Self::MingwX64 => Some("mingw_x64"),
+            Self::TvosArm64 => Some("tvos_arm64"),
+            Self::TvosSimulatorArm64 => Some("tvos_simulator_arm64"),
+            Self::WatchosArm64 => Some("watchos_arm64"),
+            Self::WatchosSimulatorArm64 => Some("watchos_simulator_arm64"),
+            Self::AndroidNativeArm64 => Some("android_arm64"),
+            Self::AndroidNativeX64 => Some("android_x64"),
+        }
+    }
+
     /// Returns the source set name suffix used in project layout (e.g. "jvm" for `jvmMain/`).
     pub fn source_set_name(&self) -> &'static str {
         match self {

@@ -94,7 +94,10 @@ impl BuildContext {
         crate::ops_setup::ensure_lockfile(project_dir).await?;
 
         let manifest = Manifest::from_path(&project_dir.join("Kargo.toml"))?;
-        let lockfile = load_lockfile(project_dir).unwrap_or(Lockfile { package: vec![] });
+        let lockfile = load_lockfile(project_dir).unwrap_or(Lockfile {
+            targets: Vec::new(),
+            package: vec![],
+        });
 
         let target = requested_target(&manifest, target)?;
         let profile_name = profile_name(profile, release);
@@ -114,7 +117,7 @@ impl BuildContext {
 
         Ok(BuildContext {
             project_dir: project_dir.to_path_buf(),
-            classpath: classpath::assemble(project_dir, &lockfile),
+            classpath: classpath::assemble(project_dir, target, &lockfile),
             discovered: source_set_discovery::discover(project_dir, &manifest),
             profile: resolved_profile(&manifest, &profile_name),
             build_dir: dirs.build,

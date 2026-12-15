@@ -55,8 +55,9 @@ pub fn resolution_to_lockfile_packages(
                 scope: Some(a.scope.clone()),
                 source: sources.get(&coord_key).cloned(),
                 checksum: checksums.get(&coord_key).cloned(),
-                targets: vec![],
+                targets: a.targets.clone(),
                 packaging: Some(a.packaging.clone()).filter(|p| p != kargo_core::dependency::JAR_PACKAGING),
+                selection: a.selection.clone(),
                 dependencies: a
                     .dependencies
                     .iter()
@@ -110,6 +111,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
+            selection: None,
         }
     }
 
@@ -128,6 +130,8 @@ mod tests {
                     source: String::new(),
                     checksum: None,
                     dependencies: vec![],
+                    targets: vec![],
+                    selection: None,
                 })
                 .collect(),
             version_requests: HashMap::new(),
@@ -141,6 +145,7 @@ mod tests {
     #[test]
     fn a_narrowed_fetch_records_what_it_did_not_download() {
         let existing = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("kotlin-test", DEV_SCOPE, Some("dev-sum"), Some("central"))],
         };
         let result = resolution(&[("kotlin-test", DEV_SCOPE)]);
@@ -158,6 +163,7 @@ mod tests {
     #[test]
     fn a_coordinate_at_a_new_version_inherits_nothing() {
         let existing = Lockfile {
+            targets: Vec::new(),
             package: vec![locked("guava", "compile", Some("old-sum"), Some("central"))],
         };
         let mut result = resolution(&[("guava", "compile")]);
@@ -184,6 +190,7 @@ mod tests {
         );
         launcher.group = "org.junit.platform".into();
         let existing = Lockfile {
+            targets: Vec::new(),
             package: vec![launcher],
         };
 

@@ -132,8 +132,18 @@ anything you ship.
 
 A multiplatform artifact publishes a root module plus one per platform. Kargo reads
 [Gradle Module Metadata](maven.md#gradle-module-metadata) to select the right
-platform artifact for each target, and `Kargo.lock` records which targets each
-package belongs to.
+platform artifact for each target, so `org.jetbrains.kotlinx:kotlinx-coroutines-core`
+in a manifest is the JVM jar in a JVM build and the iOS klib in an iOS build.
+
+The root module is a pointer rather than a dependency: what lands on the
+classpath is the per-platform artifact its metadata names, and that artifact's
+own dependencies. `Kargo.lock` records which targets each package belongs to and
+which variant each of them took, so the choice reproduces without re-reading any
+repository.
+
+A dependency with no variant for one of your targets fails the resolution rather
+than resolving to something that cannot be compiled, and the failure names the
+variants the library does publish.
 
 ## Performance
 

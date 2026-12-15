@@ -376,7 +376,10 @@ mod tests {
             output_jar: None,
             success: true,
             manifest,
-            lockfile: Lockfile { package: Vec::new() },
+            lockfile: Lockfile {
+                targets: Vec::new(),
+                package: Vec::new(),
+            },
             preflight: crate::ops_setup::PreflightResult {
                 toolchain: ToolchainPaths {
                     home: root.join("kotlin"),
