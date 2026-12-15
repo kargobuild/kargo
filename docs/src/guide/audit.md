@@ -60,7 +60,7 @@ kargo audit --fail-on low         # every scored finding fails
 
 Severities, lowest to highest: `low`, `moderate`, `high`, `critical`. An
 advisory OSV publishes without a CVSS v3 score is reported as `unknown`, and
-ranks below `low`: it is printed, and it fails no threshold. Read the report
+ranks below `low`: it is printed, and it fails none of the four. Read the report
 rather than the exit status when that matters to you.
 
 Without `--fail-on`, a scan reports what it finds and still succeeds. A CI step
