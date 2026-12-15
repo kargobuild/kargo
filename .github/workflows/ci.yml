@@ -7,7 +7,8 @@ on:
     branches: [main]
 
 # No job here writes to the repository. The Codecov comment and annotations
-# come from the Codecov GitHub App, not from this token.
+# come from the Codecov GitHub App, not from this token. End-to-end widens this
+# by one scope, for the cache index rather than for anything in the tree.
 permissions:
   contents: read
 
@@ -64,6 +65,13 @@ jobs:
   e2e:
     name: End-to-end
     runs-on: ubuntu-latest
+    # The one job that writes anything, and what it writes is the cache index:
+    # `Trim older cache entries` deletes this workflow's own entries so the
+    # repository stays under its ceiling. Still nothing from the repository
+    # itself.
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -92,6 +100,29 @@ jobs:
       # The restore keys are what make the cache still hit: the manifest hash
       # first, so a run whose dependencies are unchanged reuses the newest
       # matching entry, then the bare prefix for one that changed them.
+      # A new key per run is what keeps the entry from freezing, and 433 MB per
+      # run per ref is what fills a 10 GB repository ceiling -- at which point
+      # GitHub evicts the oldest entries, which are the main-branch ones every
+      # job restores from, and a warm cache turns into a cold full rebuild. So
+      # the newest two per ref stay and the rest go, before this run adds its
+      # own. Over every ref, not just this one: an abandoned pull request's
+      # entries evict main's just as surely. A fork's token cannot delete them,
+      # which is a smaller cache rather than a failed run.
+      - name: Trim older cache entries
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '
+            .actions_caches
+            | map(select(.key | startswith("kargo-e2e-")))
+            | group_by(.ref)
+            | map(sort_by(.created_at) | reverse | .[2:])
+            | flatten
+            | .[].id' |
+          while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "deleted cache $id"
+          done
       - name: Cache toolchains and sample dependencies
         uses: actions/cache@v6
         with:
@@ -169,7 +200,10 @@ jobs:
         uses: taiki-e/install-action@cargo-llvm-cov
       # Duplicates the End-to-end job's setup because much of ops_build, the
       # KSP/KAPT plugins and kargo-toolchain is unreachable without a real
-      # compiler. Same cache key, so whichever leg runs second restores warm.
+      # compiler. Same cache key *shape* as that job, run id included: a key
+      # derived from the manifests alone can only ever be written once per ref,
+      # so this leg kept restoring its own first entry and re-downloading
+      # everything it had learned since.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -180,8 +214,10 @@ jobs:
           path: |
             ~/.kargo
             tests/projects/*/.kargo
-          key: kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}
-          restore-keys: kargo-e2e-${{ runner.os }}-
+          key: kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            kargo-e2e-${{ runner.os }}-${{ hashFiles('tests/projects/*/Kargo.toml', 'tests/projects/*/Kargo.lock') }}-
+            kargo-e2e-${{ runner.os }}-
       - name: Warm the sample dependency caches
         run: |
           cargo build -p kargo-build-cli
