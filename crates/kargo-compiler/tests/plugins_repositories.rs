@@ -116,3 +116,43 @@ async fn repositories_are_tried_in_order_until_one_has_it() {
          fetching already did"
     );
 }
+
+/// A repository that is throttling used to end the search: `provision_maven_jar`
+/// propagated the first failure instead of collecting it, so a mirror two lines
+/// down in `[repositories]` could not answer for the jar `kargo test` cannot run
+/// without.
+#[tokio::test]
+async fn a_throttled_repository_does_not_stop_the_next_one_serving() {
+    let throttling = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .mount(&throttling)
+        .await;
+
+    let serving = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(jar_path()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"launcher".to_vec()))
+        .expect(1)
+        .mount(&serving)
+        .await;
+
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let cache = LocalCache::new(tmp.path());
+    let repos = [
+        Repository::from_entry("throttling", &RepositoryEntry::Url(throttling.uri())),
+        Repository::from_entry("mirror", &RepositoryEntry::Url(serving.uri())),
+    ];
+
+    let jar = ensure_maven_jar(&cache, &repos, COORD)
+        .await
+        .expect("a throttled repository is a reason to ask the next one")
+        .expect("which had it");
+
+    assert_eq!(
+        std::fs::read(&jar).expect("the cached jar is readable"),
+        b"launcher",
+        "the mirror's bytes are what a build runs, and configuring one is the documented way out \
+         of being throttled"
+    );
+}

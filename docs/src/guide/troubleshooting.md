@@ -63,6 +63,22 @@ kargo add com.example:thing:1.0.0  # verifies existence before writing
 kargo env                          # are the credentials present?
 ```
 
+**`Rate limited: https://repo.maven.apache.org/... after 3 attempts`**
+
+The repository is throttling your address, which Maven Central does by IP — so a
+shared office network or a CI runner can hit the limit on a build that asks for
+nothing unusual. Kargo retries and honours `Retry-After` before reporting this,
+and a repository that is throttling is a reason to try the next one you have
+declared, so a mirror answers if one can.
+
+```bash
+kargo fetch            # while it lets up: populates the cache
+kargo build --offline  # then builds from it, asking nobody
+```
+
+Authenticating raises the limit on most repositories, and a mirror in
+`[repositories]` avoids it. See [Dependencies](dependencies.md#repositories).
+
 **The wrong version of a transitive dependency wins**
 
 Kargo uses Maven's nearest-wins rule, not Gradle's highest-wins. A direct

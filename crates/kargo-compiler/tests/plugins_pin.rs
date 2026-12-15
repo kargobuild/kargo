@@ -104,3 +104,37 @@ async fn a_recorded_empty_digest_is_no_digest() {
          lockfile the cached path reads as recording none"
     );
 }
+
+/// The jar a mirror serves is checked against that mirror's own sidecar before
+/// it is cached. Tool jars were cached unverified, which matters more now that
+/// a repository refusing is a reason to ask the next one: the bytes that reach
+/// the store can be a second repository's.
+#[tokio::test]
+async fn a_jar_that_fails_its_repositorys_own_sidecar_is_not_cached() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(jar_path()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(SERVED.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{}.sha256", jar_path())))
+        .respond_with(ResponseTemplate::new(200).set_body_string(RECORDED))
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().expect("a temp dir is available");
+    let cache = LocalCache::new(tmp.path());
+    let repos = [Repository::from_entry("mirror", &RepositoryEntry::Url(server.uri()))];
+
+    let err = provision_maven_jar(&cache, &repos, COORD, None)
+        .await
+        .expect_err("bytes that do not match the sidecar beside them are not bytes to install");
+
+    let (group, artifact, version) = COORD;
+    assert!(
+        cache.get_jar(group, artifact, version, None).is_none(),
+        "and every later lookup returns a cached path without hashing it, so the write is the \
+         last moment this can be caught: {err}"
+    );
+}

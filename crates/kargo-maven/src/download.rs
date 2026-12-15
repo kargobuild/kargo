@@ -103,7 +103,7 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
     }
 
     let mut last_err = String::new();
-    let mut throttled = false;
+    let mut throttled = 0;
 
     for attempt in 0..MAX_RETRIES {
         let mut req = client.get(url);
@@ -116,7 +116,9 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
                     Verdict::Take => return Ok(Some(resp)),
                     Verdict::Missing => return Ok(None),
                     Verdict::Again => {
-                        throttled = status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+                        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                            throttled += 1;
+                        }
                         last_err = format!("HTTP {status} from {url}");
                         let asked = retry_after(resp.headers());
                         wait_before_retry(attempt, asked).await;
@@ -142,7 +144,11 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
         }
     }
 
-    if throttled {
+    // Every attempt, not merely the last one to come back 429: a single
+    // throttled attempt followed by two timeouts is a connection to diagnose,
+    // and reporting it as throttling sends the reader to wait out a limit that
+    // is not what stopped them.
+    if throttled == MAX_RETRIES {
         return Err(kargo_util::errors::KargoError::RateLimited {
             url: url.to_string(),
             attempts: MAX_RETRIES,
@@ -154,6 +160,35 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
         message: format!("Failed after {MAX_RETRIES} retries for {url}: {last_err}"),
     }
     .into())
+}
+
+/// What to report when every repository that answered refused to serve
+/// `wanted`, which each of `refused` names itself and says why.
+///
+/// All of them throttling is reported as that throttling, rather than as a
+/// sweep: it is the only cause here whose next step is not a connection to
+/// diagnose -- wait, authenticate, configure a mirror, or work from the cache
+/// -- and the answer is the same for each, so the first stands for them.
+/// Anything else names every cause rather than choosing between them.
+///
+/// A caller that formats its failures into a message before deciding cannot ask
+/// afterwards what any of them was, which is how a throttled fetch came to
+/// advise checking the proxy.
+pub fn nothing_served(wanted: &str, mut refused: Vec<(String, miette::Report)>) -> miette::Report {
+    if !refused.is_empty() && refused.iter().all(|(_, why)| throttled(why)) {
+        return refused.swap_remove(0).1;
+    }
+
+    let causes: Vec<String> = refused.iter().map(|(repo, why)| format!("{repo}: {why}")).collect();
+    kargo_util::errors::KargoError::Network {
+        message: format!("no repository served {wanted} ({})", causes.join("; ")),
+    }
+    .into()
+}
+
+fn throttled(why: &miette::Report) -> bool {
+    why.downcast_ref::<kargo_util::errors::KargoError>()
+        .is_some_and(|err| matches!(err, kargo_util::errors::KargoError::RateLimited { .. }))
 }
 
 // As long as the repository asked, else a growing back-off. Skipped after the
@@ -171,8 +206,10 @@ async fn wait_before_retry(attempt: u32, asked: Option<Duration>) {
 ///
 /// # Errors
 ///
-/// `KargoError::Network` if the request cannot be completed after its retries,
-/// if `--offline` is set, or if the body cannot be read.
+/// `KargoError::RateLimited` if the repository was throttling for every
+/// attempt, `KargoError::Network` if the request cannot be completed after its
+/// retries for any other reason, if `--offline` is set, or if the body cannot
+/// be read.
 pub async fn bytes(client: &Client, repo: &Repository, url: &str) -> miette::Result<Option<Vec<u8>>> {
     let Some(resp) = send(client, repo, url).await? else {
         return Ok(None);
