@@ -14,7 +14,7 @@
 //! two were answering the same question from opposite directions and only
 //! pruning had an answer.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use kargo_compiler::buildtools;
 use kargo_compiler::plugins;
@@ -129,14 +129,30 @@ pub(super) async fn provision(request: &Request<'_>) -> miette::Result<Provision
 /// repository `learned` says served it; either falls back to what the previous
 /// lockfile recorded rather than being blanked, because an uncached jar is no
 /// evidence that the one it names has a different digest.
-pub(crate) fn recorded(record: &Recording<'_>) -> Vec<ResolvedPackageInfo> {
+pub(crate) fn recorded(record: &Recording<'_>) -> miette::Result<Vec<ResolvedPackageInfo>> {
     lockable(record.result)
         .into_iter()
         .map(|coord| {
             let key = coord_key((&coord.0, &coord.1, &coord.2));
-            ResolvedPackageInfo {
+            let cached = cached_digest(&coord, record.cache);
+
+            // The launcher is cached and recorded like any other jar, so it is
+            // blessed like any other jar unless asked: nothing downstream knows
+            // that the digest about to be written came from hashing whatever
+            // was on disk. `provision` has already put it there, and replacing
+            // it is not this function's to decide, so a contradiction is
+            // reported rather than repaired.
+            if let Some((jar, hash)) = cached.as_ref() {
+                if let Some(refusal) = super::cached::contradiction(record.baseline.get(&key), &key, hash, jar) {
+                    return Err(refusal.into());
+                }
+            }
+
+            Ok(ResolvedPackageInfo {
                 scope: Some(TOOL_SCOPE.to_string()),
-                checksum: cached_digest(&coord, record.cache).or_else(|| previous(record, &key, |pkg| &pkg.checksum)),
+                checksum: cached
+                    .map(|(_, digest)| digest)
+                    .or_else(|| previous(record, &key, |pkg| &pkg.checksum)),
                 source: record
                     .learned
                     .get(&key)
@@ -149,7 +165,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> Vec<ResolvedPackageInfo> {
                 packaging: None,
                 dependencies: vec![],
                 selection: None,
-            }
+            })
         })
         .collect()
 }
@@ -163,6 +179,9 @@ pub(crate) struct Recording<'a> {
     /// What this run's own downloads learned, empty for a command that
     /// downloaded nothing.
     pub(crate) learned: &'a HashMap<String, String>,
+    /// The digests the file being replaced recorded, which a cached tool jar
+    /// has to agree with before its own is written down.
+    pub(crate) baseline: &'a BTreeMap<String, String>,
 }
 
 fn lockable(result: &ResolutionResult) -> Vec<Coord> {
@@ -189,10 +208,14 @@ fn previous(record: &Recording<'_>, key: &str, field: impl Fn(&LockedPackage) ->
 // jar is provisioned through the cache-first `ensure_*` path, which does not
 // fetch one. So this catches a cache that changed under the project -- what
 // `verify_cached_checksums` is for -- and not a bad download.
-fn cached_digest(coord: &Coord, cache: &LocalCache) -> Option<String> {
+// The path as well as the digest: a jar that disagrees with the file being
+// replaced is reported rather than removed, so the message has to say which
+// file to look at.
+fn cached_digest(coord: &Coord, cache: &LocalCache) -> Option<(std::path::PathBuf, String)> {
     let (group, artifact, version) = coord;
     let jar = cache.get_jar(group, artifact, version, None)?;
-    kargo_util::hash::sha256_file_streaming(&jar).ok()
+    let digest = kargo_util::hash::sha256_file_streaming(&jar).ok()?;
+    Some((jar, digest))
 }
 
 fn coord_key(coord: (&str, &str, &str)) -> String {
@@ -360,6 +383,10 @@ mod tests {
         format!("{JUNIT_PLATFORM_GROUP}:{JUNIT_PLATFORM_STANDALONE}:{JUNIT_PLATFORM_VERSION}")
     }
 
+    /// The empty baseline: a file that recorded no digest for the launcher
+    /// cannot contradict one, which is every case here but the two that say so.
+    static NOTHING_RECORDED: std::sync::LazyLock<BTreeMap<String, String>> = std::sync::LazyLock::new(BTreeMap::new);
+
     fn recording<'a>(
         result: &'a ResolutionResult,
         cache: &'a LocalCache,
@@ -371,7 +398,13 @@ mod tests {
             cache,
             previous,
             learned,
+            baseline: &NOTHING_RECORDED,
         }
+    }
+
+    /// [`recorded`] where nothing in the file being replaced disagrees.
+    fn recording_packages(record: &Recording<'_>) -> Vec<ResolvedPackageInfo> {
+        recorded(record).expect("no baseline entry means nothing to contradict")
     }
 
     /// A lockfile already recording the launcher, as a previous fetch left it.
@@ -398,7 +431,7 @@ mod tests {
         let (_tmp, cache) = cache();
         let result = resolved(&["kotlin-test"]);
 
-        let packages = recorded(&recording(&result, &cache, None, &HashMap::new()));
+        let packages = recording_packages(&recording(&result, &cache, None, &HashMap::new()));
 
         assert_eq!(packages.len(), 1, "one tool jar belongs in the file");
         assert_eq!(packages[0].group, JUNIT_PLATFORM_GROUP);
@@ -421,7 +454,7 @@ mod tests {
         let result = resolved(&["kotlinx-coroutines-core"]);
 
         assert!(
-            recorded(&recording(&result, &cache, None, &HashMap::new())).is_empty(),
+            recording_packages(&recording(&result, &cache, None, &HashMap::new())).is_empty(),
             "the launcher is recorded only where `kargo test` would provision one"
         );
     }
@@ -438,7 +471,7 @@ koin = \"io.insert-koin:koin-ksp-compiler:2.1.0\"
         let result = resolved(&["kotlin-test"]);
 
         let needed = needed(&m, &result, &cache);
-        let packages = recorded(&recording(&result, &cache, None, &HashMap::new()));
+        let packages = recording_packages(&recording(&result, &cache, None, &HashMap::new()));
 
         assert!(
             needed.len() > packages.len(),
@@ -467,7 +500,7 @@ koin = \"io.insert-koin:koin-ksp-compiler:2.1.0\"
             .expect("the cache is writable");
         let result = resolved(&["kotlin-test"]);
 
-        let packages = recorded(&recording(&result, &cache, None, &HashMap::new()));
+        let packages = recording_packages(&recording(&result, &cache, None, &HashMap::new()));
 
         assert_eq!(
             packages[0].checksum.as_deref(),
@@ -477,13 +510,49 @@ koin = \"io.insert-koin:koin-ksp-compiler:2.1.0\"
         );
     }
 
+    /// The launcher is hashed out of the cache like any other jar, so without
+    /// this it is blessed like any other jar: the digest written down is of
+    /// whatever was on disk, and the next build verifies the cache against the
+    /// record those same bytes produced.
+    #[test]
+    fn a_cached_jar_that_contradicts_the_file_being_replaced_stops_the_command() {
+        let (_tmp, cache) = cache();
+        cache
+            .put_jar(
+                JUNIT_PLATFORM_GROUP,
+                JUNIT_PLATFORM_STANDALONE,
+                JUNIT_PLATFORM_VERSION,
+                None,
+                b"not the launcher that was locked",
+            )
+            .expect("the cache is writable");
+        let result = resolved(&["kotlin-test"]);
+        let baseline = BTreeMap::from([(launcher_key(), "d1ge57".to_string())]);
+
+        let Err(err) = recorded(&Recording {
+            result: &result,
+            cache: &cache,
+            previous: None,
+            learned: &HashMap::new(),
+            baseline: &baseline,
+        }) else {
+            panic!("the jar on disk is not the one the file names, and this cannot replace it");
+        };
+
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains(JUNIT_PLATFORM_GROUP) && rendered.contains("d1ge57"),
+            "the message names the jar and the digest the file recorded for it: {rendered}"
+        );
+    }
+
     #[test]
     fn an_uncached_jar_keeps_what_the_previous_lockfile_recorded() {
         let (_tmp, cache) = cache();
         let previous = previously_locked(Some("d1ge57"), Some("https://mirror.example/maven2"));
         let result = resolved(&["kotlin-test"]);
 
-        let packages = recorded(&recording(&result, &cache, Some(&previous), &HashMap::new()));
+        let packages = recording_packages(&recording(&result, &cache, Some(&previous), &HashMap::new()));
 
         assert_eq!(
             (packages[0].checksum.as_deref(), packages[0].source.as_deref()),
@@ -501,7 +570,7 @@ koin = \"io.insert-koin:koin-ksp-compiler:2.1.0\"
         learned.insert(launcher_key(), "https://mirror.example/maven2".to_string());
         let result = resolved(&["kotlin-test"]);
 
-        let packages = recorded(&recording(&result, &cache, Some(&previous), &learned));
+        let packages = recording_packages(&recording(&result, &cache, Some(&previous), &learned));
 
         assert_eq!(
             packages[0].source.as_deref(),

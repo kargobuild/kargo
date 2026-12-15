@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod compat;
 
-pub use compat::{supported, WRITTEN_BY};
+pub use compat::{checksums, supported, WRITTEN_BY};
 
 /// Deterministic lockfile recording exact resolved dependency versions.
 #[derive(Debug, Clone, Serialize, Deserialize)]

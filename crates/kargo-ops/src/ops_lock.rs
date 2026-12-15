@@ -1,7 +1,7 @@
 //! Operation: resolve all dependencies and regenerate Kargo.lock.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use kargo_core::lockfile::Lockfile;
@@ -16,8 +16,8 @@ use crate::ops_fetch::resolution_to_lockfile_packages;
 // `lock` downloads nothing, so an artifact the cache does not hold is locked
 // without a checksum rather than fetched for one. Hashing is CPU-bound and
 // independent per file, so the jars are hashed on a thread each.
-fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> HashMap<String, String> {
-    let jars: Vec<(String, std::path::PathBuf)> = result
+fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> HashMap<String, (PathBuf, String)> {
+    let jars: Vec<(String, PathBuf)> = result
         .artifacts
         .iter()
         .filter_map(|artifact| {
@@ -42,9 +42,8 @@ fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> 
                 let key = key.clone();
                 let jar_path = jar_path.clone();
                 scope.spawn(move || {
-                    kargo_util::hash::sha256_file_streaming(&jar_path)
-                        .ok()
-                        .map(|hash| (key, hash))
+                    let digest = kargo_util::hash::sha256_file_streaming(&jar_path).ok()?;
+                    Some((key, (jar_path, digest)))
                 })
             })
             .collect();
@@ -61,7 +60,9 @@ fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> 
 /// # Errors
 ///
 /// `KargoError::Manifest` if the manifest cannot be read, whatever resolution
-/// reports, and `KargoError::Lockfile` if the file cannot be written.
+/// reports, `KargoError::Checksum` if a cached jar contradicts the digest the
+/// file being replaced recorded for it, and `KargoError::Lockfile` if the file
+/// cannot be written.
 pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     use kargo_util::ui::{spinner, status};
 
@@ -70,6 +71,7 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
     let manifest = Manifest::from_path(&manifest_path)?;
     let repos = resolver::build_repos(&manifest);
     let cache = LocalCache::shared(project_root);
+    let lockfile_path = project_root.join("Kargo.lock");
 
     let sp = spinner("Resolving dependencies...");
     let client = download::build_client()?;
@@ -98,24 +100,38 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
         ui::diagnostic(result.conflicts.to_string().trim_end());
     }
 
-    let checksums = cached_checksums(&result, &cache);
+    // Against what the file being replaced recorded, whether or not this Kargo
+    // may read its graph: a digest means the same thing whatever wrote it, and
+    // `lock` is the way out of a refused lockfile, so it is also where a
+    // corrupted cache would otherwise be written down as correct.
+    let hashed = cached_checksums(&result, &cache);
+    let baseline = kargo_core::lockfile::checksums(&lockfile_path);
+    for (key, (jar, hash)) in &hashed {
+        if let Some(mismatch) = crate::ops_fetch::contradiction(baseline.get(key), key, hash, jar) {
+            return Err(mismatch.into());
+        }
+    }
+    let checksums: HashMap<String, String> = hashed.into_iter().map(|(key, (_, hash))| (key, hash)).collect();
 
     let sources = crate::ops_fetch::previous_sources(existing.as_ref());
     let mut lock_packages = resolution_to_lockfile_packages(&result, &checksums, &sources);
 
     // The tool jars are the project's too, and a `lock` that left them out
-    // would delete what the last `fetch` recorded. Nothing is provisioned
-    // here, so `learned` is empty and both fields fall back to the file being
-    // rewritten.
-    lock_packages.extend(crate::ops_fetch::tools::recorded(&crate::ops_fetch::tools::Recording {
-        result: &result,
-        cache: &cache,
-        previous: existing.as_ref(),
-        learned: &HashMap::new(),
-    }));
+    // would delete what the last `fetch` recorded. Nothing is provisioned here,
+    // so `learned` is empty and the source falls back to the file being
+    // rewritten; the digest is hashed from the cache, which is why the baseline
+    // goes with it.
+    lock_packages.extend(crate::ops_fetch::tools::recorded(
+        &crate::ops_fetch::tools::Recording {
+            result: &result,
+            cache: &cache,
+            previous: existing.as_ref(),
+            learned: &HashMap::new(),
+            baseline: &baseline,
+        },
+    )?);
 
     let lockfile = Lockfile::generate(lock_packages, resolver::target_names(&manifest));
-    let lockfile_path = project_root.join("Kargo.lock");
     lockfile.write_to(&lockfile_path)?;
 
     status(

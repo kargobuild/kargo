@@ -63,6 +63,12 @@ line, so `0.8.1` reads what `0.8.0` wrote and one person taking a fix release
 early does not stop the team. A file written before this key existed is read as
 it always was.
 
+What is refused is the *graph*. The `checksum` of each package is still read,
+because a coordinate and a digest mean the same thing in every version of the
+file: `kargo lock` and `kargo fetch` replace a refused lockfile, and they still
+check your cached artifacts against the digests it recorded rather than
+accepting whatever is on disk.
+
 ### `targets`
 
 The targets this resolution covered: the ones your manifest declares in
