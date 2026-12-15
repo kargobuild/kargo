@@ -361,6 +361,39 @@ async fn a_rate_limit_that_never_lifts_is_reported_as_one() {
     );
 }
 
+/// One throttled attempt among others is not a throttled repository. The flag
+/// was set per response and never cleared, so a 429 followed by anything else
+/// retryable still reported a rate limit -- and sent the reader to wait out a
+/// limit that was not what stopped them.
+#[tokio::test]
+async fn a_rate_limit_that_gives_way_to_another_failure_is_not_reported_as_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    let url = format!("{}/throttled-then-broken.jar", server.uri());
+    let err = download::bytes(&build_client().unwrap(), &anonymous(&server.uri()), &url)
+        .await
+        .expect_err("nothing was served");
+
+    let rendered = format!("{err:?}");
+    assert!(
+        !rendered.contains("kargo::rate_limited"),
+        "two of the three attempts were a server error, which is the failure to report: {rendered}"
+    );
+    assert!(
+        rendered.contains("503"),
+        "and the last thing the repository actually said belongs in the message: {rendered}"
+    );
+}
+
 #[tokio::test]
 async fn a_client_error_that_will_never_work_is_not_retried() {
     let server = MockServer::start().await;

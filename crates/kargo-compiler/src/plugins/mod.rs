@@ -200,9 +200,17 @@ pub async fn provision_maven_jar(
         let url = repo.jar_url(group, artifact, version, None);
         match kargo_maven::download::artifact(&client, repo, &url, &label).await {
             Ok(Some(data)) => {
-                // A later command takes this jar by path without hashing it, so
-                // the store is the wrong place to learn the bytes are not the
-                // locked ones.
+                // The repository's own sidecar, which says these are the bytes
+                // it meant to serve. Unconditional, the way the artifact path
+                // has always had it: a tool jar reaching the store is one every
+                // later command takes by path without hashing.
+                if let Err(why) = kargo_maven::checksum::verify(&client, repo, &url, &data).await {
+                    refused.push((repo.name.clone(), why));
+                    continue;
+                }
+
+                // And then against what the project records, which the sidecar
+                // cannot answer for: the repository publishes both.
                 let digest = kargo_util::hash::sha256_bytes(&data);
                 if expected.is_some_and(|locked| locked != digest) {
                     served.push(format!("{}: served {digest}", repo.name));

@@ -103,7 +103,7 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
     }
 
     let mut last_err = String::new();
-    let mut throttled = false;
+    let mut throttled = 0;
 
     for attempt in 0..MAX_RETRIES {
         let mut req = client.get(url);
@@ -116,7 +116,9 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
                     Verdict::Take => return Ok(Some(resp)),
                     Verdict::Missing => return Ok(None),
                     Verdict::Again => {
-                        throttled = status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+                        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                            throttled += 1;
+                        }
                         last_err = format!("HTTP {status} from {url}");
                         let asked = retry_after(resp.headers());
                         wait_before_retry(attempt, asked).await;
@@ -142,7 +144,11 @@ async fn send(client: &Client, repo: &Repository, url: &str) -> miette::Result<O
         }
     }
 
-    if throttled {
+    // Every attempt, not merely the last one to come back 429: a single
+    // throttled attempt followed by two timeouts is a connection to diagnose,
+    // and reporting it as throttling sends the reader to wait out a limit that
+    // is not what stopped them.
+    if throttled == MAX_RETRIES {
         return Err(kargo_util::errors::KargoError::RateLimited {
             url: url.to_string(),
             attempts: MAX_RETRIES,
