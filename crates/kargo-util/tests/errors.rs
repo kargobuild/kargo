@@ -1,6 +1,8 @@
 //! `KargoError` display text, and the exit code each variant maps to.
 
-use kargo_util::errors::{KargoError, EXIT_NETWORK, EXIT_RESOLUTION, EXIT_USAGE};
+use miette::Diagnostic;
+
+use kargo_util::errors::{status_of, Integrity, KargoError, EXIT_NETWORK, EXIT_RESOLUTION, EXIT_USAGE};
 
 #[test]
 fn io_error_display() {
@@ -66,21 +68,97 @@ fn io_error_from_conversion() {
 
 #[test]
 fn self_update_integrity_error_display() {
-    let err = KargoError::SelfUpdateIntegrity {
+    let err = KargoError::from(Integrity::SelfUpdate {
         message: "kargo-x86_64-apple-darwin.tar.gz does not match".to_string(),
-    };
+    });
     assert_eq!(err.to_string(), "kargo-x86_64-apple-darwin.tar.gz does not match");
 }
 
 #[test]
 fn self_update_integrity_exits_with_the_network_code() {
-    let err = KargoError::SelfUpdateIntegrity {
+    let err = KargoError::from(Integrity::SelfUpdate {
         message: "unverifiable".to_string(),
-    };
+    });
     assert_eq!(
         err.exit_code(),
         EXIT_NETWORK,
         "exit codes are a documented interface; an unverifiable download is a          repository failure, as a checksum mismatch already is"
+    );
+}
+
+#[test]
+fn a_served_mismatch_offers_neither_a_replacement_nor_a_cache_to_empty() {
+    let err = Integrity::Served {
+        message: "no repository served the com.example:lib:1.0.0 that Kargo.lock records".to_string(),
+    };
+
+    let help = err.help().expect("a mismatch has a next step").to_string();
+    assert!(
+        help.contains("kargo update") && help.contains("Kargo.lock"),
+        "the two real exits are moving the version and accepting what is served: {help}"
+    );
+    assert!(
+        !help.contains("kargo fetch") && !help.contains("self clean"),
+        "nothing was cached, so advice about replacing or emptying the cache cannot apply: {help}"
+    );
+}
+
+#[test]
+fn a_served_mismatch_and_a_cached_one_are_told_apart_by_code() {
+    let served = Integrity::Served {
+        message: "served".to_string(),
+    };
+    let cached = Integrity::Cached {
+        message: "cached".to_string(),
+    };
+
+    assert_ne!(
+        served.code().expect("every variant carries a code").to_string(),
+        cached.code().expect("every variant carries a code").to_string(),
+        "a script branching on the code has to be able to tell a republished artifact from a          corrupted cache"
+    );
+}
+
+#[test]
+fn the_enum_passes_the_familys_code_and_help_through_unchanged() {
+    let inner = Integrity::Served {
+        message: "served".to_string(),
+    };
+    let wrapped = KargoError::from(Integrity::Served {
+        message: "served".to_string(),
+    });
+
+    assert_eq!(
+        wrapped.code().map(|code| code.to_string()),
+        inner.code().map(|code| code.to_string()),
+        "a family reached through the enum has to report the same code as one reported directly"
+    );
+    assert_eq!(
+        wrapped.help().map(|help| help.to_string()),
+        inner.help().map(|help| help.to_string()),
+        "and the same next step"
+    );
+}
+
+#[test]
+fn an_integrity_failure_reported_on_its_own_still_exits_with_its_code() {
+    let report = miette::Report::new(Integrity::Served {
+        message: "served".to_string(),
+    });
+
+    assert_eq!(
+        status_of(&report),
+        EXIT_NETWORK,
+        "a family lifted out of the enum converts straight into a report, so the status cannot          depend on a call site having gone through `KargoError`"
+    );
+}
+
+#[test]
+fn a_failure_that_is_not_kargos_exits_with_the_generic_code() {
+    assert_eq!(
+        status_of(&miette::miette!("something else entirely")),
+        kargo_util::errors::EXIT_FAILURE,
+        "a bail or a foreign error has no classification to read"
     );
 }
 

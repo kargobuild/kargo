@@ -4,7 +4,7 @@
 //! and a CI script branching on them relies on this table rather than on the
 //! wording of a message.
 
-use super::KargoError;
+use super::{Integrity, KargoError};
 
 /// Exit status for a failure with no more specific code.
 pub const EXIT_FAILURE: i32 = 1;
@@ -45,12 +45,11 @@ impl KargoError {
             | Self::NoVariant { .. }
             | Self::VariantRedirects { .. } => EXIT_RESOLUTION,
 
-            Self::Network { .. }
-            | Self::MavenMetadata { .. }
-            | Self::Checksum { .. }
-            | Self::SelfUpdateIntegrity { .. }
-            | Self::Offline { .. }
-            | Self::RateLimited { .. } => EXIT_NETWORK,
+            Self::Network { .. } | Self::MavenMetadata { .. } | Self::Offline { .. } | Self::RateLimited { .. } => {
+                EXIT_NETWORK
+            }
+
+            Self::Integrity(integrity) => integrity.exit_code(),
 
             Self::Toolchain { .. } | Self::MissingTool { .. } | Self::ProcessSpawn { .. } => EXIT_TOOLCHAIN,
 
@@ -76,4 +75,19 @@ impl KargoError {
             | Self::Generic { .. } => EXIT_FAILURE,
         }
     }
+}
+
+/// The exit status for a failure, however it reached the caller.
+///
+/// A family lifted out of [`KargoError`] converts into a `miette::Report` as
+/// readily as into the enum, so a call site writing `Integrity::Served { .. }
+/// .into()` in a function returning `miette::Result` produces a report that
+/// carries no `KargoError` to classify. Reading the status from whichever of
+/// the two the report holds is what keeps that from silently becoming a 1.
+pub fn status_of(report: &miette::Report) -> i32 {
+    report
+        .downcast_ref::<KargoError>()
+        .map(KargoError::exit_code)
+        .or_else(|| report.downcast_ref::<Integrity>().map(Integrity::exit_code))
+        .unwrap_or(EXIT_FAILURE)
 }

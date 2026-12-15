@@ -29,6 +29,10 @@ These work on every command.
 
 `kargo run` exits with the status of the program it ran.
 
+`kargo audit --fail-on <severity>` and `kargo lint` fail the command on what they
+find rather than only printing it, which is what makes either usable as a CI
+gate. Without `--fail-on`, an audit reports and still succeeds.
+
 | Command | Status | Purpose |
 |---|---|---|
 | [`new`](#kargo-new) | 🟢 | Create a project |
@@ -320,7 +324,8 @@ kargo audit [--fail-on <severity>]
 ```
 
 Checks the resolved graph against [OSV](https://osv.dev). `--fail-on` takes
-`low`, `moderate`, `high`, or `critical`. See
+`low`, `moderate`, `high`, or `critical`; without it a finding is reported and
+the command still succeeds. See
 [Auditing Dependencies](../guide/audit.md).
 
 ## kargo env
@@ -621,13 +626,3 @@ kargo lsp
 
 Starts a Language Server Protocol server on stdio. See
 [Editors and IDEs](../guide/ide.md#language-server).
-
-## Exit codes
-
-| Code | Meaning |
-|---|---|
-| `0` | Success |
-| `1` | The operation failed — compile error, failing test, unresolved dependency |
-| `2` | Invalid usage — unknown flag, bad argument |
-
-Audit and lint failures exit `1`, which is what makes them usable as CI gates.

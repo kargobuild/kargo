@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use semver::Version;
 use serde::Deserialize;
 
-use kargo_util::errors::KargoError;
+use kargo_util::errors::{Integrity, KargoError};
 use kargo_util::ui;
 
 const GITHUB_REPO: &str = "kargobuild/kargo";
@@ -146,7 +146,7 @@ pub async fn check_for_update_from(api_base: &str, current_version: &str) -> mie
 /// # Errors
 ///
 /// `KargoError::Network` if the archive cannot be downloaded,
-/// `KargoError::SelfUpdateIntegrity` if it does not match the release's
+/// `Integrity::SelfUpdate` if it does not match the release's
 /// checksums, `KargoError::Io` if the archive cannot be unpacked, and
 /// `KargoError::Toolchain` if the running binary cannot be replaced.
 pub async fn apply_update(info: &UpdateInfo) -> miette::Result<()> {
@@ -175,7 +175,7 @@ pub async fn apply_update(info: &UpdateInfo) -> miette::Result<()> {
 // reads would leave the update unverified in practice.
 async fn verify_download(info: &UpdateInfo, archive: &Path) -> miette::Result<()> {
     let Some(url) = info.checksums_url.as_deref() else {
-        return Err(KargoError::SelfUpdateIntegrity {
+        return Err(Integrity::SelfUpdate {
             message: format!(
                 "Release v{} publishes no {CHECKSUMS_ASSET}, so {} cannot be verified.",
                 info.latest, info.asset_name
@@ -194,13 +194,12 @@ async fn verify_download(info: &UpdateInfo, archive: &Path) -> miette::Result<()
 // lifted out, so the rules that decide whether a binary gets installed are
 // reachable from a test without an HTTP server.
 fn verify_against_sums(sums: &str, asset_name: &str, archive_hash: &str, version: &Version) -> miette::Result<()> {
-    let expected =
-        kargo_util::hash::checksum_in_sums(sums, asset_name).ok_or_else(|| KargoError::SelfUpdateIntegrity {
-            message: format!("{CHECKSUMS_ASSET} for v{version} has no usable row for {asset_name}."),
-        })?;
+    let expected = kargo_util::hash::checksum_in_sums(sums, asset_name).ok_or_else(|| Integrity::SelfUpdate {
+        message: format!("{CHECKSUMS_ASSET} for v{version} has no usable row for {asset_name}."),
+    })?;
 
     if archive_hash != expected {
-        return Err(KargoError::SelfUpdateIntegrity {
+        return Err(Integrity::SelfUpdate {
             message: format!(
                 "{asset_name} does not match the checksum published for v{version}.\n  \
                  expected: {expected}\n  \
@@ -221,23 +220,19 @@ async fn fetch_checksums(url: &str) -> miette::Result<String> {
             message: format!("HTTP client error: {e}"),
         })?;
 
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| KargoError::SelfUpdateIntegrity {
-            message: format!("Cannot fetch {CHECKSUMS_ASSET} from {url}: {e}"),
-        })?;
+    let resp = client.get(url).send().await.map_err(|e| Integrity::SelfUpdate {
+        message: format!("Cannot fetch {CHECKSUMS_ASSET} from {url}: {e}"),
+    })?;
 
     if !resp.status().is_success() {
-        return Err(KargoError::SelfUpdateIntegrity {
+        return Err(Integrity::SelfUpdate {
             message: format!("Cannot fetch {CHECKSUMS_ASSET}: {url} returned HTTP {}", resp.status()),
         }
         .into());
     }
 
     resp.text().await.map_err(|e| {
-        KargoError::SelfUpdateIntegrity {
+        Integrity::SelfUpdate {
             message: format!("Cannot read {CHECKSUMS_ASSET} from {url}: {e}"),
         }
         .into()

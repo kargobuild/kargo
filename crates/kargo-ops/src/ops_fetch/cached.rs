@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use kargo_core::lockfile::Lockfile;
 use kargo_maven::cache::LocalCache;
 use kargo_resolver::resolver::{ResolutionResult, ResolvedArtifact};
-use kargo_util::errors::KargoError;
+use kargo_util::errors::{Integrity, KargoError};
 
 /// `group:artifact:version`, the key everything here is indexed by.
 pub(super) fn coord_key(artifact: &ResolvedArtifact) -> String {
@@ -78,17 +78,20 @@ pub(crate) fn contradiction(
         return None;
     }
 
-    Some(KargoError::Checksum {
-        message: format!(
-            "Checksum mismatch for {key}\n  \
-             expected: {expected}\n  \
-             actual:   {hash}\n  \
-             cached:   {}\n  \
-             Delete that file and fetch again; nothing here removes it, because the cache is \
-             shared with every other project on this machine.",
-            at.display()
-        ),
-    })
+    Some(
+        Integrity::Cached {
+            message: format!(
+                "Checksum mismatch for {key}\n  \
+                 expected: {expected}\n  \
+                 actual:   {hash}\n  \
+                 cached:   {}\n  \
+                 Delete that file and fetch again; nothing here removes it, because the cache is \
+                 shared with every other project on this machine.",
+                at.display()
+            ),
+        }
+        .into(),
+    )
 }
 
 /// The digest a baseline records for `key`, if it records one.
@@ -161,7 +164,7 @@ impl<'a> Survey<'a> {
     ///
     /// # Errors
     ///
-    /// `KargoError::Checksum` when a jar disagrees with a [`Baseline`] that
+    /// `Integrity::Cached` when a jar disagrees with a [`Baseline`] that
     /// does not license repairing it.
     pub(super) fn verify(self, baseline: &Baseline) -> miette::Result<Verified<'a>> {
         let hashes: Vec<String> = std::thread::scope(|scope| {

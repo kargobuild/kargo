@@ -55,10 +55,17 @@ be about an artifact your build does not use.
 ```bash
 kargo audit --fail-on high        # exit non-zero only for high and critical
 kargo audit --fail-on critical
-kargo audit --fail-on low         # the default: anything at all fails
+kargo audit --fail-on low         # every scored finding fails
 ```
 
-Severities, lowest to highest: `low`, `moderate`, `high`, `critical`.
+Severities, lowest to highest: `low`, `moderate`, `high`, `critical`. An
+advisory OSV publishes without a CVSS v3 score is reported as `unknown`, and
+ranks below `low`: it is printed, and it fails none of the four. Read the report
+rather than the exit status when that matters to you.
+
+Without `--fail-on`, a scan reports what it finds and still succeeds. A CI step
+that leaves it out therefore passes with vulnerabilities on screen, so give it a
+threshold.
 
 Pick the gate that matches what you will actually act on. An audit that fails
 every build on an unfixable `low` in a test-only dependency gets silenced

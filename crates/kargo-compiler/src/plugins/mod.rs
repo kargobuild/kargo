@@ -25,7 +25,7 @@ use kargo_core::dependency::Dependency;
 use kargo_core::manifest::Manifest;
 use kargo_maven::cache::LocalCache;
 use kargo_maven::repository::Repository;
-use kargo_util::errors::KargoError;
+use kargo_util::errors::Integrity;
 use kargo_util::ui;
 
 /// Shared context for annotation processing invocations (KSP2, KSP1, KAPT).
@@ -174,7 +174,7 @@ pub struct Provisioned {
 ///
 /// # Errors
 ///
-/// `KargoError::Checksum` if every repository that has the jar served
+/// `Integrity::Served` if every repository that has the jar served
 /// something other than `expected`, `KargoError::Network` if a repository
 /// could not be reached, or `KargoError::Io` if the jar arrived but cannot be
 /// cached. A jar no repository has is `Ok(None)` and a warning.
@@ -213,12 +213,11 @@ pub async fn provision_maven_jar(
     }
 
     if !served.is_empty() {
-        return Err(KargoError::Checksum {
+        return Err(Integrity::Served {
             message: format!(
                 "No repository served the {group}:{artifact}:{version} that Kargo.lock records.\n  \
                  expected: {}\n  \
-                 served:   {}\n  \
-                 Nothing was cached.",
+                 served:   {}",
                 expected.unwrap_or_default(),
                 served.join("; ")
             ),
