@@ -29,6 +29,9 @@ These work on every command.
 
 `kargo run` exits with the status of the program it ran.
 
+A vulnerability `kargo audit` reports, or a violation `kargo lint` finds, fails the
+command rather than only printing: that is what makes either usable as a CI gate.
+
 | Command | Status | Purpose |
 |---|---|---|
 | [`new`](#kargo-new) | 🟢 | Create a project |
@@ -621,13 +624,3 @@ kargo lsp
 
 Starts a Language Server Protocol server on stdio. See
 [Editors and IDEs](../guide/ide.md#language-server).
-
-## Exit codes
-
-| Code | Meaning |
-|---|---|
-| `0` | Success |
-| `1` | The operation failed — compile error, failing test, unresolved dependency |
-| `2` | Invalid usage — unknown flag, bad argument |
-
-Audit and lint failures exit `1`, which is what makes them usable as CI gates.
