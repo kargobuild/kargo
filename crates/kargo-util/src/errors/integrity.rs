@@ -33,7 +33,7 @@ pub enum Integrity {
     #[error("{message}")]
     #[diagnostic(
         code(kargo::served_other_bytes),
-        help("Nothing was cached, and nothing local fixes it. Deleting Kargo.lock accepts what is published now; `kargo update <dependency>` moves to another version instead")
+        help("Nothing was cached, and nothing local fixes it. Deleting Kargo.lock accepts what is published now, whatever the artifact is; `kargo update <dependency>` moves a declared one to another version instead")
     )]
     Served {
         /// The coordinate, the recorded digest and what each repository served

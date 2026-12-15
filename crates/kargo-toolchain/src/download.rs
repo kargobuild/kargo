@@ -134,8 +134,9 @@ pub async fn fetch_checksum(version: &KotlinVersion, mirror: Option<&str>) -> mi
 ///
 /// # Errors
 ///
-/// `KargoError::Io` if the file cannot be read, or `Integrity::Cached` if
-/// the digests disagree.
+/// `KargoError::Io` if the file cannot be read, or `KargoError::Toolchain`
+/// if the digests disagree: the archive is a toolchain this install cannot
+/// use, and the exit status says so.
 pub fn verify_checksum(file: &Path, expected: &str) -> miette::Result<()> {
     let mut f = std::fs::File::open(file).map_err(kargo_util::errors::KargoError::Io)?;
     let mut hasher = Sha256::new();

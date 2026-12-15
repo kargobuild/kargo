@@ -29,8 +29,9 @@ These work on every command.
 
 `kargo run` exits with the status of the program it ran.
 
-A vulnerability `kargo audit` reports, or a violation `kargo lint` finds, fails the
-command rather than only printing: that is what makes either usable as a CI gate.
+`kargo audit --fail-on <severity>` and `kargo lint` fail the command on what they
+find rather than only printing it, which is what makes either usable as a CI
+gate. Without `--fail-on`, an audit reports and still succeeds.
 
 | Command | Status | Purpose |
 |---|---|---|
@@ -323,7 +324,8 @@ kargo audit [--fail-on <severity>]
 ```
 
 Checks the resolved graph against [OSV](https://osv.dev). `--fail-on` takes
-`low`, `moderate`, `high`, or `critical`. See
+`low`, `moderate`, `high`, or `critical`; without it a finding is reported and
+the command still succeeds. See
 [Auditing Dependencies](../guide/audit.md).
 
 ## kargo env
