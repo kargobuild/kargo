@@ -2,6 +2,7 @@
 //! them. Rendering it as a tree lives in `render`.
 mod render;
 
+use std::collections::btree_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -69,6 +70,23 @@ pub struct Graph {
     /// The project's own node. `None` until [`Graph::set_root`] is
     /// called, and a graph without one has no tree to render.
     pub root: Option<NodeIndex>,
+}
+
+// Records a variant for a target the node had no variant for, which is the only
+// merge that widens its reach, and lets a redirect replace one that is there.
+fn keep(slot: Entry<'_, String, String>, variant: String, redirected: bool) -> bool {
+    match slot {
+        Entry::Vacant(slot) => {
+            slot.insert(variant);
+            true
+        }
+        Entry::Occupied(mut slot) => {
+            if redirected {
+                slot.insert(variant);
+            }
+            false
+        }
+    }
 }
 
 impl Graph {
@@ -139,8 +157,24 @@ impl Graph {
                     grew = true;
                 }
                 Some(recorded) => {
+                    // Two reaches of one coordinate answer two declarations and
+                    // disagree about the variant, and the file holds one of
+                    // each. Both go to the redirect: this coordinate answers for
+                    // itself whether or not anything says so, nothing else in
+                    // the file can answer for the declaration that pointed here,
+                    // and the variant that chose this coordinate is the one that
+                    // redirected -- the other only confirms where it ended.
+                    let redirected = reached_as.from.is_some();
+                    if recorded.from.is_none() && redirected {
+                        recorded.from = reached_as.from;
+                        // Learning that it answers a declaration it did not
+                        // before is growth: the path that brought that comes
+                        // from another parent, under its own exclusions, and
+                        // only a reach that grew something replays a subtree.
+                        grew = true;
+                    }
                     for (target, variant) in reached_as.variants {
-                        grew |= recorded.variants.insert(target, variant).is_none();
+                        grew |= keep(recorded.variants.entry(target), variant, redirected);
                     }
                 }
             }

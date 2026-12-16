@@ -21,6 +21,9 @@ checksum = "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3"
 source = "https://repo.maven.apache.org/maven2"
 scope = "test"
 
+[package.selection.variants]
+jvm = "jvmApiElements"
+
 [[package.dependencies]]
 name = "annotations"
 group = "org.jetbrains"
@@ -33,6 +36,9 @@ version = "2.4.21"
 checksum = "4b43f419bf41a9ede07094652db97b5034984a8cdc642f3c5b2bfd4767f6e365"
 source = "https://repo.maven.apache.org/maven2"
 scope = "test"
+
+[package.selection.variants]
+jvm = "jvmApiElements"
 
 [[package.dependencies]]
 name = "kotlin-stdlib"

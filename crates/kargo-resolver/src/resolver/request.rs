@@ -112,7 +112,8 @@ impl QueueEntry {
     pub fn declared_at(&self) -> String {
         self.selection
             .as_ref()
-            .map_or_else(|| self.coord_key(), |selection| selection.from.clone())
+            .and_then(|selection| selection.from.clone())
+            .unwrap_or_else(|| self.coord_key())
     }
 
     /// The same request, at the version resolution settled on.
@@ -124,6 +125,49 @@ impl QueueEntry {
     ///
     /// The variants go with them: a selection recorded for a target that
     /// resolved somewhere else describes a different artifact.
+    /// The same request, narrowed to the targets a placement kept here, with
+    /// the variants they chose at this coordinate.
+    ///
+    /// Recorded for the placement that stayed as well as for the ones that
+    /// redirected: a module whose variant has no `available-at` is selected
+    /// where it stands, and a lockfile that says nothing about it cannot be
+    /// told from one written while the module's metadata was unreachable.
+    ///
+    /// A variant already carried wins, because it is the one that chose this
+    /// coordinate -- the redirect that led here -- and this one only confirms
+    /// where the chain ended.
+    pub fn staying_at(self, targets: Vec<KotlinTarget>, chose: std::collections::BTreeMap<String, String>) -> Self {
+        let coordinate = self.coord_key();
+        let mut narrowed = self.narrowed_to(targets);
+        let chosen: Vec<(String, String)> = narrowed
+            .targets
+            .iter()
+            .filter_map(|target| {
+                let name = target.to_string();
+                Some((name.clone(), chose.get(&name)?.clone()))
+            })
+            .collect();
+
+        // Nothing chosen and nothing carried records nothing: this is the POM
+        // fallback, and a selection naming no variant would read as a choice
+        // that was made.
+        if chosen.is_empty() && narrowed.selection.is_none() {
+            return narrowed;
+        }
+
+        let selection = narrowed.selection.get_or_insert_with(|| Selection {
+            from: None,
+            variants: std::collections::BTreeMap::new(),
+        });
+        for (target, variant) in chosen {
+            selection.variants.entry(target).or_insert(variant);
+        }
+        if selection.from.as_ref() == Some(&coordinate) {
+            selection.from = None;
+        }
+        narrowed
+    }
+
     pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
         let selection = self.selection.map(|selection| Selection {
             variants: targets

@@ -77,7 +77,7 @@ fn recorded_placements(lockfile: Option<&Lockfile>) -> HashMap<String, Vec<Place
         let Some(selection) = pkg.selection.as_ref() else {
             continue;
         };
-        found.entry(selection.from.clone()).or_default().push(Placed {
+        found.entry(pkg.declaration()).or_default().push(Placed {
             group: pkg.group.clone(),
             artifact: pkg.name.clone(),
             version: pkg.version.clone(),
@@ -120,9 +120,10 @@ fn build_lock_index(lockfile: Option<&Lockfile>) -> HashMap<String, String> {
 fn placements(lockfile: &Lockfile) -> HashMap<String, (String, Vec<String>)> {
     let mut found: HashMap<String, (String, Vec<String>)> = HashMap::new();
     for pkg in lockfile.dependencies() {
-        let Some(from) = pkg.selection.as_ref().map(|s| s.from.clone()) else {
+        if pkg.selection.is_none() {
             continue;
-        };
+        }
+        let from = pkg.declaration();
         let Some((declared, _)) = from.rsplit_once(':') else {
             continue;
         };

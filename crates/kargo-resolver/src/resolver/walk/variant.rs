@@ -99,17 +99,25 @@ fn replaying(placed: &Placed, wanted: &[KotlinTarget]) -> Option<Placement> {
     })
 }
 
-fn staying(entry: &QueueEntry, targets: Vec<KotlinTarget>) -> Placement {
+fn staying(entry: &QueueEntry, targets: Vec<KotlinTarget>, recorded: Option<&Placed>) -> Placement {
+    let variants = targets
+        .iter()
+        .filter_map(|&target| Some((target.to_string(), recorded?.chose(target)?.to_string())))
+        .collect();
     Placement {
         group: entry.group.clone(),
         artifact: entry.artifact.clone(),
         version: entry.version.clone(),
         targets,
-        variants: BTreeMap::new(),
+        variants,
     }
 }
 
 impl Placement {
+    fn coord_key(&self) -> String {
+        format!("{}:{}:{}", self.group, self.artifact, self.version)
+    }
+
     /// Whether this placement is the coordinate that was already asked for.
     pub(super) fn is_at(&self, entry: &QueueEntry) -> bool {
         (&self.group, &self.artifact, &self.version) == (&entry.group, &entry.artifact, &entry.version)
@@ -133,7 +141,8 @@ impl Placement {
             exclusions: from.exclusions.clone(),
             targets: self.targets.clone(),
             selection: Some(Selection {
-                from: from.declared_at(),
+                // Omitted where it is this coordinate, which answers for itself.
+                from: Some(from.declared_at()).filter(|declared| declared != &self.coord_key()),
                 variants: self.variants.clone(),
             }),
             hops: from.hops + 1,
@@ -182,7 +191,7 @@ impl Walk<'_> {
         let mut stays = None;
         for placement in placements {
             if placement.is_at(&entry) {
-                stays = Some(placement.targets);
+                stays = Some(placement);
                 continue;
             }
             let mut redirected = placement.entry(&entry);
@@ -193,7 +202,7 @@ impl Walk<'_> {
             self.queue.push_front(redirected);
         }
 
-        stays.map(|targets| entry.narrowed_to(targets))
+        stays.map(|placement| entry.staying_at(placement.targets, placement.variants))
     }
 
     // Metadata that cannot be reached is not evidence that a dependency stopped
@@ -218,7 +227,11 @@ impl Walk<'_> {
             wanted.retain(|target| !placement.targets.contains(target));
             placements.push(placement);
         }
-        if placements.is_empty() {
+
+        // Not one to requeue -- it is a variant chosen here -- but the targets
+        // it names still hold the choice the file recorded for them.
+        let here = recorded.iter().find(|placed| placed.is_at(&entry.coord_key()));
+        if placements.is_empty() && here.is_none() {
             return Vec::new();
         }
 
@@ -231,7 +244,7 @@ impl Walk<'_> {
         // is left to answer it -- for that target, not for the declaration,
         // whose other platforms were recorded and still hold.
         if !wanted.is_empty() {
-            placements.push(staying(entry, wanted));
+            placements.push(staying(entry, wanted, here));
         }
         placements
     }

@@ -134,6 +134,37 @@ async fn serve_two_versions(server: &MockServer) {
     .await;
 }
 
+// A redirect whose variant is named differently from the one its target
+// publishes for itself, which is what makes it visible when the two disagree.
+async fn serve_split_names(server: &MockServer) {
+    serve(server, "split", "pom", pom("split", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "split",
+        "module",
+        module("split", &[redirecting_variant("splitRoot", "jvm", None, "split-jvm")]),
+    )
+    .await;
+
+    // Reaches the coordinate the redirect points at from a POM, which is the
+    // second reach: it chooses the variant published there rather than the one
+    // that redirected.
+    serve(server, "holder", "pom", pom("holder", "1.0.0", false, &["split-jvm"])).await;
+
+    // Reaches it through the redirect instead, so the edge the redirect's
+    // parent needs is this one's to gain.
+    serve(server, "holder2", "pom", pom("holder2", "1.0.0", false, &["split"])).await;
+
+    serve(server, "split-jvm", "pom", pom("split-jvm", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "split-jvm",
+        "module",
+        module("split", &[own_variant("splitLeaf", "jvm", None)]),
+    )
+    .await;
+}
+
 async fn serve_multiplatform(server: &MockServer) {
     serve(server, "lib", "pom", pom("lib", "1.0.0", true, &["lib-jvm"])).await;
     serve(
@@ -298,6 +329,7 @@ async fn repository() -> MockServer {
     serve_multiplatform(&server).await;
     serve_jvm_only(&server).await;
     serve_two_versions(&server).await;
+    serve_split_names(&server).await;
 
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(404))
@@ -380,9 +412,14 @@ async fn the_lockfile_records_which_variant_named_the_coordinate() {
         "no POM names this coordinate for the JVM target, so the choice is only reproducible \
          if the lockfile says which variant made it"
     );
-    assert!(
-        artifact(&result, "leaf").selection.is_none(),
-        "a coordinate reached through POMs alone has no variant selection to record"
+    assert_eq!(
+        artifact(&result, "leaf")
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
+        Some("jvmApiElements-published"),
+        "a coordinate a POM named is still asked which variant the target takes, and the answer          is as worth recording as a redirect's"
     );
 }
 
@@ -552,6 +589,128 @@ ouroboros = \"com.example:ouroboros:1.0.0\"
     );
 }
 
+/// `jvmonly` publishes a JVM variant at its own coordinate, so nothing
+/// redirects and the placement stays where it was asked for. That arm carried
+/// the targets across and dropped the variant names with the placement, which
+/// left the commonest case of all -- `kotlin-stdlib` among them -- saying
+/// nothing about what every build selected.
+#[tokio::test]
+async fn a_variant_that_keeps_its_own_coordinate_is_recorded_too() {
+    let server = repository().await;
+    let declares = "
+[targets.jvm]
+
+[dependencies]
+jvmonly = \"com.example:jvmonly:1.0.0\"
+";
+
+    let result = resolve(&server, declares).await.expect("every file is served");
+    let selection = artifact(&result, "jvmonly")
+        .selection
+        .as_ref()
+        .expect("a placement that stayed still chose a variant to stay as");
+
+    assert_eq!(
+        selection.variants.get("jvm").map(String::as_str),
+        Some("jvmApiElements"),
+        "the variant the JVM chose is what the module was consulted for"
+    );
+    assert_eq!(
+        selection.from, None,
+        "and it answers its own declaration, which the file says by not saying otherwise"
+    );
+}
+
+/// Recording the variant of a placement that stayed made that placement the
+/// first writer of the node's selection, and a redirect arriving afterwards
+/// merges only variant names. The declaration that pointed here would be lost,
+/// and nothing in the file would answer for it -- which reads as a stale lock
+/// and resolves the graph again on every build.
+#[tokio::test]
+async fn a_redirect_into_a_coordinate_already_placed_keeps_its_declaration() {
+    let server = repository().await;
+    // The keys order the direct dependencies, so the redirect's target is
+    // placed before the declaration that points at it.
+    let both = "
+[dependencies]
+a-target = \"com.example:lib-jvm:1.0.0\"
+z-redirects = \"com.example:lib:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+
+    assert_eq!(
+        artifact(&result, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.from.as_deref()),
+        Some("com.example:lib:1.0.0"),
+        "the coordinate answers two declarations and the file holds one, so it has to be the          one nothing else in the file can answer for"
+    );
+}
+
+/// The two reaches disagree about which variant the JVM took, and the file
+/// holds one. `merge_reach` replaced what it had, so a coordinate reached by a
+/// redirect and then at its own coordinate recorded `from` naming the
+/// declaration beside a variant that declaration never offered.
+#[tokio::test]
+async fn a_redirects_variant_survives_a_later_reach_at_the_coordinate() {
+    let server = repository().await;
+    // The keys order the direct dependencies, so the redirect is placed first
+    // and the coordinate it points at is reached again on its own afterwards.
+    let both = "
+[dependencies]
+a-redirects = \"com.example:split:1.0.0\"
+z-holder = \"com.example:holder:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+    let selection = artifact(&result, "split-jvm")
+        .selection
+        .as_ref()
+        .expect("the redirect recorded one");
+
+    assert_eq!(
+        selection.variants.get("jvm").map(String::as_str),
+        Some("splitRoot"),
+        "the variant that chose this coordinate is the redirect's; the one published here only          confirms where the chain ended, and recording it against the redirect's declaration          would name a variant that declaration never offered"
+    );
+    assert_eq!(
+        selection.from.as_deref(),
+        Some("com.example:split:1.0.0"),
+        "and the declaration nothing else in the file can answer for is still the one kept"
+    );
+}
+
+/// A node that learns it answers a declaration it did not before has grown,
+/// and `widen` links the parent and replays the subtree only for a reach that
+/// grew something. While an own-coordinate placement recorded no selection the
+/// adoption was a `None` to `Some`, which counted; recording one made it a
+/// field assignment, which did not, and the redirect's parent lost its edge.
+#[tokio::test]
+async fn a_redirect_into_a_placed_coordinate_still_links_its_parent() {
+    let server = repository().await;
+    // The keys place the redirect's target first, so the redirect arrives at a
+    // node that already carries a selection of its own.
+    let both = "
+[dependencies]
+a-target = \"com.example:split-jvm:1.0.0\"
+z-holder = \"com.example:holder2:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+
+    let edges: Vec<&str> = artifact(&result, "holder2")
+        .dependencies
+        .iter()
+        .map(|dep| dep.artifact.as_str())
+        .collect();
+    assert!(
+        edges.contains(&"split-jvm"),
+        "the dependency `holder2` declared resolves to this coordinate, so the graph has to          carry the edge: {edges:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_target_only_dependency_is_resolved_for_that_target_alone() {
     let server = repository().await;
@@ -695,7 +854,7 @@ fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
         targets: vec![],
         packaging: None,
         selection: Some(kargo_core::lockfile::Selection {
-            from: from.to_string(),
+            from: Some(from.to_string()),
             variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
         }),
         dependencies: vec![],
@@ -716,7 +875,7 @@ async fn unreachable_metadata_replays_the_placement_the_lockfile_recorded() {
         artifact(&again, "lib-jvm")
             .selection
             .as_ref()
-            .map(|s| s.from.as_str()),
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "a lockfile exists to make resolution reproducible, so metadata that cannot be reached          must not quietly rewrite the coordinate a declaration resolved to"
     );
@@ -775,7 +934,7 @@ async fn rebuilding_the_lockfile_keeps_a_selection_it_cannot_re_derive() {
         artifact(&again, "lib-jvm")
             .selection
             .as_ref()
-            .map(|s| s.from.as_str()),
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "`kargo lock` re-settles every version, which is its job, but rewriting which platform          artifact a declaration resolved to is not -- least of all because a `.module` could          not be read"
     );
@@ -828,9 +987,49 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
          answers for that target rather than for the whole declaration"
     );
     assert_eq!(
-        artifact(&again, "lib-jvm").selection.as_ref().map(|s| s.from.as_str()),
+        artifact(&again, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "while the target that was recorded keeps the placement the file holds"
+    );
+}
+
+/// A variant chosen at the coordinate it was asked for is recorded now, so an
+/// outage has something to lose: the replay used to skip any record at the
+/// entry's own coordinate, which resolved it from its POM and dropped the
+/// choice the file held.
+#[tokio::test]
+async fn unreachable_metadata_keeps_a_variant_chosen_at_the_coordinate_itself() {
+    let outage = without_metadata().await;
+    let lock = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
+        package: vec![kargo_core::lockfile::LockedPackage {
+            selection: Some(kargo_core::lockfile::Selection {
+                from: None,
+                variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
+            }),
+            ..recorded("lib-jvm", "com.example:lib-jvm:1.0.0")
+        }],
+    };
+    let declares = "
+[dependencies]
+lib-jvm = \"com.example:lib-jvm:1.0.0\"
+";
+
+    let again = resolve_with(&outage, declares, Some(&lock))
+        .await
+        .expect("the POM is still served");
+
+    assert_eq!(
+        artifact(&again, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
+        Some("jvmApiElements"),
+        "metadata that cannot be reached is not a reason to forget which variant the last          resolution chose here"
     );
 }
 
@@ -967,7 +1166,7 @@ relay = \"com.example:relay:1.0.0\"
         artifact(&result, "relay-jvm")
             .selection
             .as_ref()
-            .map(|s| s.from.as_str()),
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:relay:1.0.0"),
         "the intermediate coordinate is not what the manifest named, so recording it leaves \
          nothing able to recognise the declaration this artifact answers"
