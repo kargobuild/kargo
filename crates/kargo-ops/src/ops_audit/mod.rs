@@ -342,7 +342,7 @@ lib = \"com.example:lib:1.0.0\"
                 version: "1.0.0".into(),
                 checksum: None,
                 source: None,
-                scope: None,
+                scope: Vec::new(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -536,11 +536,11 @@ kotlin = \"2.3.0\"
     #[test]
     fn a_resolved_artifact_is_asked_about_by_coordinate() {
         let artifact = resolver::ResolvedArtifact {
+            scope: Vec::new(),
             pom_fallback: false,
             group: "com.example".into(),
             artifact: "lib".into(),
             version: "1.0.0".into(),
-            scope: "compile".into(),
             packaging: "jar".into(),
             source: String::new(),
             checksum: None,

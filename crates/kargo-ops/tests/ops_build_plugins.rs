@@ -25,7 +25,7 @@ fn locked(group: &str, name: &str) -> kargo_core::lockfile::LockedPackage {
         version: "1.0.0".into(),
         checksum: None,
         source: None,
-        scope: None,
+        scope: Vec::new(),
         targets: vec![],
         packaging: None,
         dependencies: vec![],

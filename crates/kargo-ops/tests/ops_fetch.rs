@@ -32,7 +32,7 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         group: group.into(),
         artifact: name.into(),
         version: version.into(),
-        scope: "compile".into(),
+        scope: vec!["compile".into()],
         packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
         source: "central".into(),
         checksum: None,
@@ -62,7 +62,7 @@ fn locked(group: &str, name: &str, version: &str, checksum: Option<&str>) -> Loc
         version: version.into(),
         checksum: checksum.map(str::to_string),
         source: None,
-        scope: None,
+        scope: Vec::new(),
         targets: vec![],
         packaging: None,
         dependencies: vec![],
@@ -183,7 +183,7 @@ fn resolution_to_lockfile_packages_attaches_the_matching_checksum() {
         packages[1].checksum, None,
         "an artifact with no cached JAR locks without a checksum rather than a wrong one"
     );
-    assert_eq!(packages[0].scope.as_deref(), Some("compile"));
+    assert_eq!(packages[0].scope, vec!["compile".to_string()]);
     assert_eq!(
         packages[0].source.as_deref(),
         Some("https://mirror.example"),

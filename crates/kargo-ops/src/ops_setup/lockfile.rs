@@ -121,11 +121,13 @@ fn covers_the_build(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile
 // graph -- a network round trip per direct dependency -- to recover JARs it
 // would not put on a classpath.
 fn is_missing_from_cache(pkg: &LockedPackage, cache: &LocalCache) -> bool {
-    let scope = pkg.scope.as_deref().unwrap_or("compile");
-    if matches!(
-        scope,
-        "ksp" | "kapt" | crate::ops_fetch::DEV_SCOPE | kargo_core::lockfile::TOOL_SCOPE
-    ) {
+    let never_opened = |scope: &str| {
+        matches!(
+            scope,
+            "ksp" | "kapt" | crate::ops_fetch::DEV_SCOPE | kargo_core::lockfile::TOOL_SCOPE
+        )
+    };
+    if !pkg.scope.is_empty() && pkg.scope.iter().all(|scope| never_opened(scope)) {
         return false;
     }
 
@@ -294,7 +296,7 @@ mod tests {
             version: "1.0.0".into(),
             checksum: checksum.map(str::to_string),
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -465,11 +467,23 @@ mod tests {
     fn a_processor_jar_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut processor = locked("room-compiler", None);
-        processor.scope = Some("ksp".to_string());
+        processor.scope = vec!["ksp".to_string()];
 
         assert!(
             !is_missing_from_cache(&processor, &cache),
             "a KSP JAR is fetched by the pass that needs it, so its absence says nothing"
+        );
+    }
+
+    #[test]
+    fn a_processor_the_code_also_compiles_against_still_has_to_be_cached() {
+        let cache = LocalCache::new(Path::new("nowhere"));
+        let mut processor = locked("room-compiler", None);
+        processor.scope = vec!["compile".to_string(), "ksp".to_string()];
+
+        assert!(
+            is_missing_from_cache(&processor, &cache),
+            "the build puts this JAR on the compile classpath as well, so the exemption the              processor scope would earn does not apply"
         );
     }
 
@@ -480,7 +494,7 @@ mod tests {
     fn a_tool_jar_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut tool = locked("junit-platform-console-standalone", None);
-        tool.scope = Some(kargo_core::lockfile::TOOL_SCOPE.to_string());
+        tool.scope = vec![kargo_core::lockfile::TOOL_SCOPE.to_string()];
 
         assert!(
             !is_missing_from_cache(&tool, &cache),
@@ -496,7 +510,7 @@ mod tests {
     fn a_dev_dependency_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut dev = locked("kotlin-test", None);
-        dev.scope = Some(crate::ops_fetch::DEV_SCOPE.to_string());
+        dev.scope = vec![crate::ops_fetch::DEV_SCOPE.to_string()];
 
         assert!(
             !is_missing_from_cache(&dev, &cache),

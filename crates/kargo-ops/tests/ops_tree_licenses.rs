@@ -82,7 +82,7 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         group: group.into(),
         artifact: name.into(),
         version: version.into(),
-        scope: "compile".into(),
+        scope: vec!["compile".into()],
         packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
         source: "mock".into(),
         checksum: None,

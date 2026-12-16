@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 
 mod compat;
 mod fresh;
+mod scope;
 
 pub use compat::{checksums, supported, WRITTEN_BY};
+pub use scope::settled;
 
 /// Deterministic lockfile recording exact resolved dependency versions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,14 +56,23 @@ pub struct LockedPackage {
     /// The repository it came from.
     #[serde(default)]
     pub source: Option<String>,
-    /// The scope it was resolved in. Absent means `compile`.
+    /// The scopes it was resolved in, written as one string where there is
+    /// one. Empty means `compile`.
     ///
-    /// `ksp` and `kapt` matter most here: a processor JAR is fetched by the
-    /// pass that needs it, so its absence from the cache says nothing about
-    /// whether the lockfile is current. [`TOOL_SCOPE`] is the one value that
-    /// is not a resolution scope at all.
-    #[serde(default)]
-    pub scope: Option<String>,
+    /// More than one where a coordinate is needed more than one way: an
+    /// annotation processor the code also compiles against is `ksp` and
+    /// `compile` both, and putting it on only the first of those classpaths
+    /// fails the build. `ksp` and `kapt` matter most here for a second reason:
+    /// a processor JAR is fetched by the pass that needs it, so its absence
+    /// from the cache says nothing about whether the lockfile is current.
+    /// [`TOOL_SCOPE`] is the one value that is not a resolution scope at all.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "scope::read",
+        serialize_with = "scope::write"
+    )]
+    pub scope: Vec<String>,
     /// The targets that need this package. Empty means all of them, which is
     /// why it is omitted from the file rather than written as `[]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -134,7 +145,7 @@ pub struct LockedDependencyRef {
 impl LockedPackage {
     /// Whether this entry carries the [`TOOL_SCOPE`].
     pub fn is_tool(&self) -> bool {
-        self.scope.as_deref() == Some(TOOL_SCOPE)
+        self.scope.iter().any(|scope| scope == TOOL_SCOPE)
     }
 
     /// `group:artifact:version`, the coordinate this entry locks.
@@ -176,6 +187,15 @@ impl LockedPackage {
         self.packaging.as_deref().unwrap_or(crate::dependency::JAR_PACKAGING)
     }
 
+    /// The scopes it was resolved in. An empty field means `compile`, which
+    /// is what almost every package records.
+    pub fn scopes(&self) -> Vec<&str> {
+        if self.scope.is_empty() {
+            return vec!["compile"];
+        }
+        self.scope.iter().map(String::as_str).collect()
+    }
+
     /// Whether this package is one `target` needs. An empty list is every
     /// target, which is what almost every package records.
     pub fn serves(&self, target: &str) -> bool {
@@ -214,13 +234,15 @@ impl Lockfile {
         })
     }
 
-    /// Serialize the lockfile to a pretty-printed TOML string.
+    /// Serialize the lockfile to the TOML text that gets written.
     ///
     /// # Errors
     ///
     /// `KargoError::Lockfile` if the lockfile cannot be serialized as TOML.
-    pub fn to_string_pretty(&self) -> miette::Result<String> {
-        toml::to_string_pretty(self).map_err(|e| {
+    pub fn to_toml(&self) -> miette::Result<String> {
+        // Not `to_string_pretty`, which breaks every list over several lines:
+        // a scope list reads as one line or not at all.
+        toml::to_string(self).map_err(|e| {
             kargo_util::errors::KargoError::Lockfile {
                 message: format!("failed to serialize: {e}"),
             }
@@ -238,7 +260,7 @@ impl Lockfile {
     /// `KargoError::Lockfile` if serialization fails, or `KargoError::Io` if
     /// the temporary file cannot be written or renamed into place.
     pub fn write_to(&self, path: &Path) -> miette::Result<()> {
-        let content = self.to_string_pretty()?;
+        let content = self.to_toml()?;
         // The format key is written here rather than serialized with the
         // packages: it is a fact about the file, not about the resolution, and
         // every write of a lockfile goes through this function.
@@ -317,8 +339,8 @@ pub struct ResolvedPackageInfo {
     pub artifact: String,
     /// The version resolution settled on.
     pub version: String,
-    /// The scope it was resolved in, `None` for `compile`.
-    pub scope: Option<String>,
+    /// The scopes it was resolved in. Empty for `compile`.
+    pub scope: Vec<String>,
     /// The repository it came from.
     pub source: Option<String>,
     /// The JAR's SHA-256, where the repository published one.

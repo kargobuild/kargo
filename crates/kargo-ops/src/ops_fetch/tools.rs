@@ -157,7 +157,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> miette::Result<Vec<ResolvedPac
 
             Ok(ResolvedPackageInfo {
                 pom_fallback: false,
-                scope: Some(TOOL_SCOPE.to_string()),
+                scope: vec![TOOL_SCOPE.to_string()],
                 checksum: cached
                     .map(|(_, digest)| digest)
                     .or_else(|| previous(record, &key, |pkg| &pkg.checksum)),
@@ -274,11 +274,11 @@ mod tests {
             artifacts: artifacts
                 .iter()
                 .map(|name| kargo_resolver::resolver::ResolvedArtifact {
+                    scope: Vec::new(),
                     pom_fallback: false,
                     group: "com.example".into(),
                     artifact: (*name).into(),
                     version: "1.0.0".into(),
-                    scope: "test".into(),
                     packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
                     source: String::new(),
                     checksum: None,
@@ -427,7 +427,7 @@ mod tests {
                 version: JUNIT_PLATFORM_VERSION.into(),
                 checksum: checksum.map(str::to_string),
                 source: source.map(str::to_string),
-                scope: Some(TOOL_SCOPE.into()),
+                scope: vec![TOOL_SCOPE.into()],
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -448,8 +448,8 @@ mod tests {
         assert_eq!(packages[0].artifact, JUNIT_PLATFORM_STANDALONE);
         assert_eq!(packages[0].version, JUNIT_PLATFORM_VERSION);
         assert_eq!(
-            packages[0].scope.as_deref(),
-            Some(TOOL_SCOPE),
+            packages[0].scope,
+            vec![TOOL_SCOPE.to_string()],
             "the scope is what every reader tells a tool jar apart by"
         );
         assert!(

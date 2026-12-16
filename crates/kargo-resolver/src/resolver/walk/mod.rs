@@ -255,10 +255,10 @@ impl<'a> Walk<'a> {
 
         self.resolved.insert(key.clone(), (entry.version.clone(), entry.depth));
         let node = self.graph.add_node(ResolvedNode {
+            scope: vec![entry.scope.clone()],
             group: entry.group.clone(),
             artifact: entry.artifact.clone(),
             version: entry.version.clone(),
-            scope: entry.scope.clone(),
             packaging: self.packaging_of(&entry),
             targets: self.narrowed_targets(&entry),
             pom_fallback: self.fell_back_to_the_pom(&entry),

@@ -50,7 +50,7 @@ fn missing_dev_jars(lockfile: &Lockfile, cache: &LocalCache, target: KotlinTarge
     lockfile
         .package
         .iter()
-        .filter(|pkg| pkg.scope.as_deref() == Some(DEV_SCOPE))
+        .filter(|pkg| pkg.scopes().contains(&DEV_SCOPE))
         .filter(|pkg| pkg.serves(target.kebab_name()))
         .filter(|pkg| cache.get_locked(pkg).is_none())
         .map(|pkg| (pkg.group.clone(), pkg.name.clone(), pkg.version.clone()))
@@ -71,7 +71,7 @@ mod tests {
             version: "1.0.0".into(),
             checksum: None,
             source: None,
-            scope: scope.map(str::to_string),
+            scope: scope.map(str::to_string).into_iter().collect(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],

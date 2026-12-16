@@ -100,7 +100,7 @@ check after that is automatic.
 | `version` | string | The exact resolved version. |
 | `checksum` | string | `sha256:` or `sha1:` digest of the artifact. |
 | `source` | string | Repository URL the artifact came from. |
-| `scope` | string | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. |
+| `scope` | string or list | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. A list where a package is needed more than one way, such as an annotation processor your code also compiles against: `scope = ["compile", "ksp"]`. |
 | `targets` | list | Targets whose graph includes this package. Absent means all of them. |
 | `packaging` | string | What the package publishes, when that is not a jar: `aar` for an Android library. |
 | `pom-fallback` | bool | Present when Kargo could not read the package's Gradle module metadata and used its POM, which names one artifact for every platform. The next build retries it. |

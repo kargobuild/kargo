@@ -274,6 +274,7 @@ impl Walk<'_> {
     // recorded as covering.
     pub(super) fn also_reached_for(&mut self, entry: &QueueEntry, node: petgraph::graph::NodeIndex) -> bool {
         let reach = crate::graph::Reach {
+            scope: entry.scope.clone(),
             targets: self.narrowed_targets(entry),
             selection: entry.selection.clone(),
             pom_fallback: self.fell_back_to_the_pom(entry),
