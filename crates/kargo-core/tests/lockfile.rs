@@ -20,7 +20,7 @@ fn round_trip_serialize_deserialize() {
                 group: "org.jetbrains".to_string(),
                 version: "24.0.0".to_string(),
             }],
-            selection: None,
+            selection: Vec::new(),
         }],
     };
 
@@ -63,7 +63,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         },
         ResolvedPackageInfo {
             group: "org.a".to_string(),
@@ -75,7 +75,7 @@ fn generate_sorted_lockfile() {
             targets: vec![],
             packaging: None,
             dependencies: vec![("org.z".into(), "z-lib".into(), "1.0".into())],
-            selection: None,
+            selection: Vec::new(),
         },
     ];
 
@@ -102,7 +102,7 @@ fn generate_round_trips_through_toml() {
             targets: vec!["jvm".to_string()],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }],
         vec!["jvm".to_string()],
     );
@@ -132,7 +132,7 @@ fn is_up_to_date_check() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }],
     };
 
@@ -154,7 +154,7 @@ fn locked_version_lookup() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }],
     };
 
@@ -180,7 +180,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }],
     };
 
@@ -282,7 +282,7 @@ fn serializing_round_trips_through_a_string() {
             targets: vec!["jvm".into()],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }],
     };
 
@@ -322,7 +322,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                selection: None,
+                selection: Vec::new(),
             },
             LockedPackage {
                 name: "b".into(),
@@ -334,7 +334,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                selection: None,
+                selection: Vec::new(),
             },
         ],
     };
@@ -355,7 +355,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
         targets: vec![],
         packaging: None,
         dependencies: vec![],
-        selection: None,
+        selection: Vec::new(),
     }
 }
 
@@ -607,13 +607,15 @@ fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
             checksum: None,
             targets: targets.iter().map(|t| (*t).to_string()).collect(),
             packaging: None,
-            selection: (!variants.is_empty()).then(|| Selection {
-                from: Some("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string()),
-                variants: variants
-                    .iter()
-                    .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
-                    .collect(),
-            }),
+            selection: Vec::from_iter((!variants.is_empty()).then(|| {
+                Selection {
+                    from: Some("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string()),
+                    variants: variants
+                        .iter()
+                        .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
+                        .collect(),
+                }
+            })),
             dependencies: vec![],
         }],
         Vec::new(),
@@ -630,7 +632,7 @@ fn a_selected_variant_survives_the_toml_round_trip() {
     assert_eq!(
         read.package[0]
             .selection
-            .as_ref()
+            .first()
             .and_then(|s| s.variants.get("jvm"))
             .map(String::as_str),
         Some("jvmApiElements-published"),
@@ -661,7 +663,7 @@ version = \"33.0.0-jre\"
 
     let read: Lockfile = toml::from_str(text).expect("the field is optional");
 
-    assert!(read.package[0].selection.is_none());
+    assert!(read.package[0].selection.is_empty());
 }
 
 #[test]
@@ -709,6 +711,54 @@ fn a_target_with_no_recorded_selection_makes_the_lockfile_stale() {
     );
 }
 
+/// A package answers one declaration in all but the rarest graph, and every
+/// lockfile ever written says so with a single table. Writing an array for that
+/// case would make each of them unreadable to the Kargo that wrote it.
+#[test]
+fn one_selection_is_written_as_a_table_and_several_as_an_array() {
+    let one = Selection {
+        from: None,
+        variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
+    };
+    let two = Selection {
+        from: Some("com.example:other:1.0.0".to_string()),
+        variants: std::iter::once(("jvm".to_string(), "otherJvm".to_string())).collect(),
+    };
+
+    let single = Lockfile {
+        targets: Vec::new(),
+        package: vec![LockedPackage {
+            selection: vec![one.clone()],
+            ..scoped("lib", None)
+        }],
+    };
+    let text = single.to_string_pretty().expect("a lockfile serializes");
+    assert!(
+        text.contains("[package.selection.variants]") && !text.contains("[[package.selection]]"),
+        "one declaration is the shape every reader already knows: {text}"
+    );
+
+    let both = Lockfile {
+        targets: Vec::new(),
+        package: vec![LockedPackage {
+            selection: vec![one, two],
+            ..scoped("lib", None)
+        }],
+    };
+    let text = both.to_string_pretty().expect("a lockfile serializes");
+    assert!(
+        text.contains("[[package.selection]]"),
+        "and two of them need an entry each: {text}"
+    );
+
+    let read: Lockfile = toml::from_str(&text).expect("what it writes it reads");
+    assert_eq!(
+        read.package[0].selection.len(),
+        2,
+        "both declarations survive the round trip"
+    );
+}
+
 #[test]
 fn a_lockfile_with_no_selections_covers_every_target() {
     let lockfile = Lockfile {
@@ -722,7 +772,7 @@ fn a_lockfile_with_no_selections_covers_every_target() {
             scope: None,
             targets: vec![],
             packaging: None,
-            selection: None,
+            selection: Vec::new(),
             dependencies: vec![],
         }],
     };
@@ -788,13 +838,15 @@ fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackag
         checksum: None,
         targets: targets.iter().map(|t| (*t).to_string()).collect(),
         packaging: None,
-        selection: (!variants.is_empty()).then(|| Selection {
-            from: Some(DECLARED.to_string()),
-            variants: variants
-                .iter()
-                .map(|t| ((*t).to_string(), "apiElements".to_string()))
-                .collect(),
-        }),
+        selection: Vec::from_iter((!variants.is_empty()).then(|| {
+            Selection {
+                from: Some(DECLARED.to_string()),
+                variants: variants
+                    .iter()
+                    .map(|t| ((*t).to_string(), "apiElements".to_string()))
+                    .collect(),
+            }
+        })),
         dependencies: vec![],
     }
 }

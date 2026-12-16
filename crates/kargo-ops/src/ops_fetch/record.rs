@@ -111,7 +111,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }
     }
 
@@ -131,7 +131,7 @@ mod tests {
                     checksum: None,
                     dependencies: vec![],
                     targets: vec![],
-                    selection: None,
+                    selection: Vec::new(),
                 })
                 .collect(),
             version_requests: HashMap::new(),

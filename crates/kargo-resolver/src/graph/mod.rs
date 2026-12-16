@@ -3,6 +3,8 @@
 mod render;
 
 use std::collections::btree_map::Entry;
+
+use kargo_core::lockfile::Selection;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -26,9 +28,9 @@ pub struct ResolvedNode {
     /// The targets that need it, when variant selection narrowed it to some
     /// of them. Empty means all of them.
     pub targets: Vec<String>,
-    /// What variant selection decided, where it is what named this
-    /// coordinate.
-    pub selection: Option<kargo_core::lockfile::Selection>,
+    /// What variant selection decided, one entry per declaration this
+    /// coordinate answers.
+    pub selection: Vec<kargo_core::lockfile::Selection>,
 }
 
 impl ResolvedNode {
@@ -72,21 +74,30 @@ pub struct Graph {
     pub root: Option<NodeIndex>,
 }
 
-// Records a variant for a target the node had no variant for, which is the only
-// merge that widens its reach, and lets a redirect replace one that is there.
-fn keep(slot: Entry<'_, String, String>, variant: String, redirected: bool) -> bool {
-    match slot {
-        Entry::Vacant(slot) => {
+// Folds what one path chose into what the node has recorded, and says whether
+// the node now answers something it did not -- which is growth, since the path
+// that brought it comes from another parent under its own exclusions.
+//
+// Each declaration keeps its own targets. The variant one declaration chose for
+// a target says nothing about where another sent that target, and a map shared
+// between them is how a replay came to be handed a coordinate its declaration
+// never placed. Sorted by declaration, because the order two paths arrive in is
+// the walk's and not the file's to inherit.
+fn answer(recorded: &mut Vec<Selection>, reached_as: Selection) -> bool {
+    let Some(same) = recorded.iter_mut().find(|s| s.from == reached_as.from) else {
+        recorded.push(reached_as);
+        recorded.sort_by(|a, b| a.from.cmp(&b.from));
+        return true;
+    };
+
+    let mut grew = false;
+    for (target, variant) in reached_as.variants {
+        if let Entry::Vacant(slot) = same.variants.entry(target) {
             slot.insert(variant);
-            true
-        }
-        Entry::Occupied(mut slot) => {
-            if redirected {
-                slot.insert(variant);
-            }
-            false
+            grew = true;
         }
     }
+    grew
 }
 
 impl Graph {
@@ -151,33 +162,7 @@ impl Graph {
         let node = &mut self.graph[idx];
         let mut grew = false;
         if let Some(reached_as) = reach.selection {
-            match node.selection.as_mut() {
-                None => {
-                    node.selection = Some(reached_as);
-                    grew = true;
-                }
-                Some(recorded) => {
-                    // Two reaches of one coordinate answer two declarations and
-                    // disagree about the variant, and the file holds one of
-                    // each. Both go to the redirect: this coordinate answers for
-                    // itself whether or not anything says so, nothing else in
-                    // the file can answer for the declaration that pointed here,
-                    // and the variant that chose this coordinate is the one that
-                    // redirected -- the other only confirms where it ended.
-                    let redirected = reached_as.from.is_some();
-                    if recorded.from.is_none() && redirected {
-                        recorded.from = reached_as.from;
-                        // Learning that it answers a declaration it did not
-                        // before is growth: the path that brought that comes
-                        // from another parent, under its own exclusions, and
-                        // only a reach that grew something replays a subtree.
-                        grew = true;
-                    }
-                    for (target, variant) in reached_as.variants {
-                        grew |= keep(recorded.variants.entry(target), variant, redirected);
-                    }
-                }
-            }
+            grew |= answer(&mut node.selection, reached_as);
         }
 
         if node.targets.is_empty() {

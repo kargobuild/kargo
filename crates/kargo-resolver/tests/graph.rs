@@ -11,7 +11,7 @@ fn make_node(group: &str, artifact: &str, version: &str) -> ResolvedNode {
         scope: "compile".to_string(),
         packaging: JAR_PACKAGING.to_string(),
         targets: vec![],
-        selection: None,
+        selection: Vec::new(),
     }
 }
 
@@ -112,7 +112,7 @@ fn tree_groups_by_scope() {
         scope: "test".into(),
         packaging: JAR_PACKAGING.to_string(),
         targets: vec![],
-        selection: None,
+        selection: Vec::new(),
     });
 
     g.add_edge(

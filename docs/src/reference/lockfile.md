@@ -114,7 +114,7 @@ POM:
 
 | Field | Type | Description |
 |---|---|---|
-| `from` | string | The `group:artifact:version` whose declaration this coordinate answers, when a variant pointed here from another one. Absent means this package's own coordinate, which is what a variant published without a redirect selects. |
+| `from` | string | The `group:artifact:version` whose declaration this answers, when a variant pointed here. Absent means this package's own coordinate, which is what a variant published without a redirect selects. |
 | `variants` | table | The variant each target took, by target name. |
 
 A target can also reach the package through another dependency's POM, which
@@ -139,6 +139,31 @@ from = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"
 jvm = "jvmApiElements-published"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
+
+A package always answers its own coordinate, so a declaration of
+`kotlinx-coroutines-core-jvm` is covered by the entry being there at all,
+whether or not anything redirected to it.
+
+Where two declarations' variants name the same artifact — which is rare — the
+section repeats, one entry per declaration, each with the targets that
+declaration sent here:
+
+```toml
+[[package.selection]]
+from = "io.ktor:ktor-client-core:3.0.0"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
+[[package.selection]]
+from = "io.ktor:ktor-client-cio:3.0.0"
+
+[package.selection.variants]
+ios-arm64 = "iosArm64ApiElements-published"
+```
+
+The variant one declaration chose for a target says nothing about where another
+sent that target, which is why they are not merged into one table.
 
 The section is absent for everything a POM named by itself, which on Maven
 Central is still most things.

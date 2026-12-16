@@ -68,13 +68,21 @@ pub struct LockedPackage {
     /// What it publishes. Omitted for a jar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packaging: Option<String>,
-    /// What variant selection decided, where it is what named this
-    /// coordinate.
+    /// What variant selection decided, one entry per declaration this
+    /// coordinate answers.
     ///
-    /// Absent for everything a POM named by itself, which is almost
-    /// everything.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selection: Option<Selection>,
+    /// Empty for everything a POM named by itself, which is almost everything.
+    /// More than one entry when two declarations' variants name this same
+    /// artifact: each keeps its own targets, because the variant one
+    /// declaration chose for a target says nothing about where another
+    /// declaration sent it.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "compat::selections",
+        serialize_with = "compat::selection_list"
+    )]
+    pub selection: Vec<Selection>,
     /// What this package pulled in, recorded so the graph can be rebuilt
     /// from the lockfile without reaching a repository.
     #[serde(default)]
@@ -89,11 +97,11 @@ pub struct LockedPackage {
 /// recognise what the manifest asked for, and the variant each target took.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Selection {
-    /// The `group:artifact:version` whose declaration this coordinate answers,
-    /// when a variant redirected to get here. Absent means this package's own
-    /// coordinate, which is the common case: a module that publishes a usable
-    /// variant without an `available-at` is selected where it stands, and
-    /// repeating its coordinate here would say nothing.
+    /// The `group:artifact:version` whose declaration this answers, when a
+    /// variant pointed here. Absent means this package's own coordinate, which
+    /// is the common case: a module that publishes a usable variant without an
+    /// `available-at` is selected where it stands, and repeating its coordinate
+    /// here would say nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
     /// The variant each target chose, by target name.
@@ -123,13 +131,32 @@ impl LockedPackage {
         format!("{}:{}:{}", self.group, self.name, self.version)
     }
 
-    /// The declaration this entry answers: its own coordinate, unless a variant
-    /// redirected here from another one.
-    pub fn declaration(&self) -> String {
-        self.selection
-            .as_ref()
-            .and_then(|selection| selection.from.clone())
-            .unwrap_or_else(|| self.coordinate())
+    /// Every declaration this entry answers: its own coordinate, and any a
+    /// variant pointed here from.
+    pub fn declarations(&self) -> Vec<String> {
+        let mut answered = vec![self.coordinate()];
+        answered.extend(self.selection.iter().filter_map(|s| s.from.clone()));
+        answered.dedup();
+        answered
+    }
+
+    /// What variant selection recorded here for `coordinate`'s declaration, if
+    /// this package is what answered it.
+    ///
+    /// A package with an empty `from` answers its own coordinate, which is why
+    /// that is not the same question as [`answers`](LockedPackage::answers): a
+    /// coordinate can also be reached by a path that chose no variant at all.
+    pub fn selection_for(&self, coordinate: &str) -> Option<&Selection> {
+        self.selection.iter().find(|selection| match selection.from.as_deref() {
+            Some(from) => from == coordinate,
+            None => self.coordinate() == coordinate,
+        })
+    }
+
+    /// Whether this entry answers `coordinate`, as itself or as what a variant
+    /// pointed at.
+    pub fn answers(&self, coordinate: &str) -> bool {
+        self.declarations().iter().any(|answered| answered == coordinate)
     }
 
     /// What the package publishes. Absent in the file means
@@ -281,9 +308,7 @@ impl Lockfile {
     /// finds nothing and every build resolves the graph again.
     fn answers(&self, (group, artifact, version): &(String, String, String)) -> bool {
         let coordinate = format!("{group}:{artifact}:{version}");
-        self.package
-            .iter()
-            .any(|p| p.coordinate() == coordinate || p.declaration() == coordinate)
+        self.package.iter().any(|p| p.answers(&coordinate))
     }
 
     /// Whether each declaration's placements cover the targets it resolves
@@ -310,7 +335,7 @@ impl Lockfile {
     fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
         let mut covered: BTreeSet<&str> = BTreeSet::new();
         for pkg in self.dependencies() {
-            if let Some(selection) = pkg.selection.as_ref().filter(|_| pkg.declaration() == coordinate) {
+            if let Some(selection) = pkg.selection_for(coordinate) {
                 covered.extend(selection.variants.keys().map(String::as_str));
                 continue;
             }
@@ -366,8 +391,8 @@ pub struct ResolvedPackageInfo {
     pub targets: Vec<String>,
     /// What it publishes.
     pub packaging: Option<String>,
-    /// What variant selection decided, where it named the coordinate.
-    pub selection: Option<Selection>,
+    /// What variant selection decided, one entry per declaration answered.
+    pub selection: Vec<Selection>,
     /// Dependencies as `(group, artifact, version)` tuples.
     pub dependencies: Vec<(String, String, String)>,
 }

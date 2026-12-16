@@ -171,7 +171,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> miette::Result<Vec<ResolvedPac
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                selection: None,
+                selection: Vec::new(),
             })
         })
         .collect()
@@ -282,7 +282,7 @@ mod tests {
                     checksum: None,
                     dependencies: vec![],
                     targets: vec![],
-                    selection: None,
+                    selection: Vec::new(),
                 })
                 .collect(),
             version_requests: std::collections::HashMap::new(),
@@ -428,7 +428,7 @@ mod tests {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                selection: None,
+                selection: Vec::new(),
             }],
         }
     }

@@ -121,10 +121,6 @@ impl QueueEntry {
         Self { version, ..self }
     }
 
-    /// The same request, serving only the targets that stayed here.
-    ///
-    /// The variants go with them: a selection recorded for a target that
-    /// resolved somewhere else describes a different artifact.
     /// The same request, narrowed to the targets a placement kept here, with
     /// the variants they chose at this coordinate.
     ///
@@ -168,6 +164,10 @@ impl QueueEntry {
         narrowed
     }
 
+    /// The same request, serving only the targets that stayed here.
+    ///
+    /// The variants go with them: a selection recorded for a target that
+    /// resolved somewhere else describes a different artifact.
     pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
         let selection = self.selection.map(|selection| Selection {
             variants: targets

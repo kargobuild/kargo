@@ -62,9 +62,9 @@ pub struct ResolvedArtifact {
     /// The targets that need it, when variant selection narrowed it to some
     /// of them. Empty means all of them.
     pub targets: Vec<String>,
-    /// What variant selection decided, where it is what named this
-    /// coordinate.
-    pub selection: Option<kargo_core::lockfile::Selection>,
+    /// What variant selection decided, one entry per declaration this
+    /// coordinate answers.
+    pub selection: Vec<kargo_core::lockfile::Selection>,
 }
 
 /// A reference to a dependency within a resolved artifact.
@@ -127,7 +127,7 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
         scope: "compile".to_string(),
         packaging: kargo_maven::repository::JAR_PACKAGING.to_string(),
         targets: Vec::new(),
-        selection: None,
+        selection: Vec::new(),
     };
 
     let targets = declared_targets(manifest);

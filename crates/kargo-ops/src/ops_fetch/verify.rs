@@ -123,7 +123,7 @@ mod tests {
             targets: vec![],
             packaging: None,
             dependencies: vec![],
-            selection: None,
+            selection: Vec::new(),
         }
     }
 

@@ -345,7 +345,7 @@ lib = \"com.example:lib:1.0.0\"
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                selection: None,
+                selection: Vec::new(),
             }],
         };
         lockfile
@@ -544,7 +544,7 @@ kotlin = \"2.3.0\"
             checksum: None,
             dependencies: Vec::new(),
             targets: Vec::new(),
-            selection: None,
+            selection: Vec::new(),
         };
 
         let scanned = scanned_from_artifact(&artifact);

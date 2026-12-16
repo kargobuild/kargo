@@ -74,15 +74,19 @@ fn recorded_placements(lockfile: Option<&Lockfile>) -> HashMap<String, Vec<Place
     };
     let mut found: HashMap<String, Vec<Placed>> = HashMap::new();
     for pkg in lockfile.dependencies() {
-        let Some(selection) = pkg.selection.as_ref() else {
-            continue;
-        };
-        found.entry(pkg.declaration()).or_default().push(Placed {
-            group: pkg.group.clone(),
-            artifact: pkg.name.clone(),
-            version: pkg.version.clone(),
-            variants: selection.variants.clone(),
-        });
+        // One entry per declaration, each with the targets that declaration
+        // placed here: a replay looks a placement up by the declaration it is
+        // resolving, and handing it another declaration's targets sends them to
+        // a coordinate nothing placed them at.
+        for selection in &pkg.selection {
+            let declaration = selection.from.clone().unwrap_or_else(|| pkg.coordinate());
+            found.entry(declaration).or_default().push(Placed {
+                group: pkg.group.clone(),
+                artifact: pkg.name.clone(),
+                version: pkg.version.clone(),
+                variants: selection.variants.clone(),
+            });
+        }
     }
     found
 }
@@ -120,18 +124,23 @@ fn build_lock_index(lockfile: Option<&Lockfile>) -> HashMap<String, String> {
 fn placements(lockfile: &Lockfile) -> HashMap<String, (String, Vec<String>)> {
     let mut found: HashMap<String, (String, Vec<String>)> = HashMap::new();
     for pkg in lockfile.dependencies() {
-        if pkg.selection.is_none() {
-            continue;
+        // Under every declaration, not the last read: a version that moved
+        // invalidates the subtree of whichever declaration placed this
+        // coordinate, and a coordinate two of them named is reachable through
+        // either.
+        for selection in &pkg.selection {
+            let Some(from) = selection.from.clone() else {
+                continue;
+            };
+            let Some((declared, _)) = from.rsplit_once(':') else {
+                continue;
+            };
+            found
+                .entry(declared.to_string())
+                .or_insert_with(|| (from.clone(), Vec::new()))
+                .1
+                .push(format!("{}:{}", pkg.group, pkg.name));
         }
-        let from = pkg.declaration();
-        let Some((declared, _)) = from.rsplit_once(':') else {
-            continue;
-        };
-        found
-            .entry(declared.to_string())
-            .or_insert_with(|| (from, Vec::new()))
-            .1
-            .push(format!("{}:{}", pkg.group, pkg.name));
     }
     found
 }
@@ -224,7 +233,7 @@ mod tests {
                     version: v.to_string(),
                 })
                 .collect(),
-            selection: None,
+            selection: Vec::new(),
         }
     }
 
@@ -258,7 +267,7 @@ mod tests {
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
-                selection: None,
+                selection: Vec::new(),
             }],
         };
         let idx = build_lock_index(Some(&lockfile));

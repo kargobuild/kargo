@@ -250,7 +250,7 @@ impl<'a> Walk<'a> {
             scope: entry.scope.clone(),
             packaging: self.packaging_of(&entry),
             targets: self.narrowed_targets(&entry),
-            selection: entry.selection.clone(),
+            selection: Vec::from_iter(entry.selection.clone()),
         });
         self.link(&entry, node);
 
