@@ -112,7 +112,7 @@ impl QueueEntry {
     pub fn declared_at(&self) -> String {
         self.selection
             .as_ref()
-            .and_then(|selection| selection.from.clone())
+            .and_then(|selection| selection.from.first().cloned())
             .unwrap_or_else(|| self.coord_key())
     }
 
@@ -121,10 +121,6 @@ impl QueueEntry {
         Self { version, ..self }
     }
 
-    /// The same request, serving only the targets that stayed here.
-    ///
-    /// The variants go with them: a selection recorded for a target that
-    /// resolved somewhere else describes a different artifact.
     /// The same request, narrowed to the targets a placement kept here, with
     /// the variants they chose at this coordinate.
     ///
@@ -156,18 +152,20 @@ impl QueueEntry {
         }
 
         let selection = narrowed.selection.get_or_insert_with(|| Selection {
-            from: None,
+            from: Vec::new(),
             variants: std::collections::BTreeMap::new(),
         });
         for (target, variant) in chosen {
             selection.variants.entry(target).or_insert(variant);
         }
-        if selection.from.as_ref() == Some(&coordinate) {
-            selection.from = None;
-        }
+        selection.from.retain(|from| from != &coordinate);
         narrowed
     }
 
+    /// The same request, serving only the targets that stayed here.
+    ///
+    /// The variants go with them: a selection recorded for a target that
+    /// resolved somewhere else describes a different artifact.
     pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
         let selection = self.selection.map(|selection| Selection {
             variants: targets

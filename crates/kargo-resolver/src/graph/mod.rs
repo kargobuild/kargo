@@ -72,6 +72,21 @@ pub struct Graph {
     pub root: Option<NodeIndex>,
 }
 
+// Adds the declarations this path answers to the ones already recorded, and
+// says whether any was new -- which is growth, since the path that brought it
+// comes from another parent under its own exclusions. Sorted, because the order
+// two paths arrive in is the walk's and not the file's to inherit.
+fn answer(recorded: &mut Vec<String>, reached_as: Vec<String>) -> bool {
+    let before = recorded.len();
+    for from in reached_as {
+        if !recorded.contains(&from) {
+            recorded.push(from);
+        }
+    }
+    recorded.sort();
+    recorded.len() != before
+}
+
 // Records a variant for a target the node had no variant for, which is the only
 // merge that widens its reach, and lets a redirect replace one that is there.
 fn keep(slot: Entry<'_, String, String>, variant: String, redirected: bool) -> bool {
@@ -164,15 +179,14 @@ impl Graph {
                     // the file can answer for the declaration that pointed here,
                     // and the variant that chose this coordinate is the one that
                     // redirected -- the other only confirms where it ended.
-                    let redirected = reached_as.from.is_some();
-                    if recorded.from.is_none() && redirected {
-                        recorded.from = reached_as.from;
-                        // Learning that it answers a declaration it did not
-                        // before is growth: the path that brought that comes
-                        // from another parent, under its own exclusions, and
-                        // only a reach that grew something replays a subtree.
-                        grew = true;
-                    }
+                    let redirected = !reached_as.from.is_empty();
+                    // Every declaration, not the first to arrive: two whose
+                    // variants name the same artifact both answer here, and
+                    // dropping one leaves it unanswered. Learning of one is
+                    // growth, too -- the path that brought it comes from
+                    // another parent, under its own exclusions, and only a
+                    // reach that grew something replays a subtree.
+                    grew |= answer(&mut recorded.from, reached_as.from);
                     for (target, variant) in reached_as.variants {
                         grew |= keep(recorded.variants.entry(target), variant, redirected);
                     }

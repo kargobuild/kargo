@@ -77,12 +77,17 @@ fn recorded_placements(lockfile: Option<&Lockfile>) -> HashMap<String, Vec<Place
         let Some(selection) = pkg.selection.as_ref() else {
             continue;
         };
-        found.entry(pkg.declaration()).or_default().push(Placed {
-            group: pkg.group.clone(),
-            artifact: pkg.name.clone(),
-            version: pkg.version.clone(),
-            variants: selection.variants.clone(),
-        });
+        // Under every declaration it answers: a replay looks the placement up
+        // by the declaration it is resolving, and a coordinate two of them
+        // named has to be found under both.
+        for declaration in pkg.declarations() {
+            found.entry(declaration).or_default().push(Placed {
+                group: pkg.group.clone(),
+                artifact: pkg.name.clone(),
+                version: pkg.version.clone(),
+                variants: selection.variants.clone(),
+            });
+        }
     }
     found
 }
@@ -123,7 +128,9 @@ fn placements(lockfile: &Lockfile) -> HashMap<String, (String, Vec<String>)> {
         if pkg.selection.is_none() {
             continue;
         }
-        let from = pkg.declaration();
+        let Some(from) = pkg.declarations().into_iter().next_back() else {
+            continue;
+        };
         let Some((declared, _)) = from.rsplit_once(':') else {
             continue;
         };

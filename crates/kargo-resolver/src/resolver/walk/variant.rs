@@ -142,7 +142,7 @@ impl Placement {
             targets: self.targets.clone(),
             selection: Some(Selection {
                 // Omitted where it is this coordinate, which answers for itself.
-                from: Some(from.declared_at()).filter(|declared| declared != &self.coord_key()),
+                from: Vec::from_iter(Some(from.declared_at()).filter(|declared| declared != &self.coord_key())),
                 variants: self.variants.clone(),
             }),
             hops: from.hops + 1,

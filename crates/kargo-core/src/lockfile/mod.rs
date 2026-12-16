@@ -89,13 +89,20 @@ pub struct LockedPackage {
 /// recognise what the manifest asked for, and the variant each target took.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Selection {
-    /// The `group:artifact:version` whose declaration this coordinate answers,
-    /// when a variant redirected to get here. Absent means this package's own
-    /// coordinate, which is the common case: a module that publishes a usable
-    /// variant without an `available-at` is selected where it stands, and
-    /// repeating its coordinate here would say nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
+    /// Every `group:artifact:version` whose declaration this coordinate
+    /// answers because a variant pointed here. Empty for a module selected
+    /// where it stands, which is the common case and needs no entry: a package
+    /// always answers its own coordinate, and repeating it here would say
+    /// nothing.
+    ///
+    /// More than one when two declarations' variants name the same artifact.
+    /// Keeping one of those made the others unanswered, which reads as a stale
+    /// lockfile and resolves the graph again on every build.
+    ///
+    /// A resolver path carries at most one, being one path; the list is what
+    /// the file holds after every path that reached the coordinate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
     /// The variant each target chose, by target name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variants: BTreeMap<String, String>,
@@ -123,13 +130,34 @@ impl LockedPackage {
         format!("{}:{}:{}", self.group, self.name, self.version)
     }
 
-    /// The declaration this entry answers: its own coordinate, unless a variant
-    /// redirected here from another one.
-    pub fn declaration(&self) -> String {
-        self.selection
-            .as_ref()
-            .and_then(|selection| selection.from.clone())
-            .unwrap_or_else(|| self.coordinate())
+    /// Every declaration this entry answers: its own coordinate, and any a
+    /// variant pointed here from.
+    pub fn declarations(&self) -> Vec<String> {
+        let mut answered = vec![self.coordinate()];
+        if let Some(selection) = self.selection.as_ref() {
+            answered.extend(selection.from.iter().cloned());
+        }
+        answered.dedup();
+        answered
+    }
+
+    /// What variant selection recorded here for `coordinate`'s declaration, if
+    /// this package is what answered it.
+    ///
+    /// A package with an empty `from` answers its own coordinate, which is why
+    /// that is not the same question as [`answers`](LockedPackage::answers): a
+    /// coordinate can also be reached by a path that chose no variant at all.
+    pub fn selection_for(&self, coordinate: &str) -> Option<&Selection> {
+        let selection = self.selection.as_ref()?;
+        let answered = selection.from.iter().any(|from| from == coordinate)
+            || (selection.from.is_empty() && self.coordinate() == coordinate);
+        answered.then_some(selection)
+    }
+
+    /// Whether this entry answers `coordinate`, as itself or as what a variant
+    /// pointed at.
+    pub fn answers(&self, coordinate: &str) -> bool {
+        self.declarations().iter().any(|answered| answered == coordinate)
     }
 
     /// What the package publishes. Absent in the file means
@@ -281,9 +309,7 @@ impl Lockfile {
     /// finds nothing and every build resolves the graph again.
     fn answers(&self, (group, artifact, version): &(String, String, String)) -> bool {
         let coordinate = format!("{group}:{artifact}:{version}");
-        self.package
-            .iter()
-            .any(|p| p.coordinate() == coordinate || p.declaration() == coordinate)
+        self.package.iter().any(|p| p.answers(&coordinate))
     }
 
     /// Whether each declaration's placements cover the targets it resolves
@@ -310,7 +336,7 @@ impl Lockfile {
     fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
         let mut covered: BTreeSet<&str> = BTreeSet::new();
         for pkg in self.dependencies() {
-            if let Some(selection) = pkg.selection.as_ref().filter(|_| pkg.declaration() == coordinate) {
+            if let Some(selection) = pkg.selection_for(coordinate) {
                 covered.extend(selection.variants.keys().map(String::as_str));
                 continue;
             }

@@ -26,7 +26,7 @@ scope = "compile"
 targets = ["jvm"]
 
 [package.selection]
-from = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"
+from = ["org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"]
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
@@ -114,7 +114,7 @@ POM:
 
 | Field | Type | Description |
 |---|---|---|
-| `from` | string | The `group:artifact:version` whose declaration this coordinate answers, when a variant pointed here from another one. Absent means this package's own coordinate, which is what a variant published without a redirect selects. |
+| `from` | array | Every `group:artifact:version` whose declaration this coordinate answers because a variant pointed here. Absent means its own coordinate, which is what a variant published without a redirect selects; more than one entry means two declarations' variants named the same artifact. |
 | `variants` | table | The variant each target took, by target name. |
 
 A target can also reach the package through another dependency's POM, which
@@ -133,12 +133,16 @@ One a variant pointed at says where it was asked for as well:
 
 ```toml
 [package.selection]
-from = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"
+from = ["org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0"]
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
+
+A package always answers its own coordinate, which is why that is never listed:
+a declaration of `kotlinx-coroutines-core-jvm` is covered by the entry being
+there at all, whether or not anything redirected to it.
 
 The section is absent for everything a POM named by itself, which on Maven
 Central is still most things.

@@ -155,6 +155,20 @@ async fn serve_split_names(server: &MockServer) {
     // parent needs is this one's to gain.
     serve(server, "holder2", "pom", pom("holder2", "1.0.0", false, &["split"])).await;
 
+    // A second module whose variant names the same artifact as `split`'s, which
+    // is the shape that has two declarations answered by one coordinate.
+    serve(server, "split-too", "pom", pom("split-too", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "split-too",
+        "module",
+        module(
+            "split-too",
+            &[redirecting_variant("splitTooRoot", "jvm", None, "split-jvm")],
+        ),
+    )
+    .await;
+
     serve(server, "split-jvm", "pom", pom("split-jvm", "1.0.0", true, &[])).await;
     serve(
         server,
@@ -616,7 +630,8 @@ jvmonly = \"com.example:jvmonly:1.0.0\"
         "the variant the JVM chose is what the module was consulted for"
     );
     assert_eq!(
-        selection.from, None,
+        selection.from,
+        Vec::<String>::new(),
         "and it answers its own declaration, which the file says by not saying otherwise"
     );
 }
@@ -643,8 +658,8 @@ z-redirects = \"com.example:lib:1.0.0\"
         artifact(&result, "lib-jvm")
             .selection
             .as_ref()
-            .and_then(|s| s.from.as_deref()),
-        Some("com.example:lib:1.0.0"),
+            .map(|s| s.from.clone()),
+        Some(vec!["com.example:lib:1.0.0".to_string()]),
         "the coordinate answers two declarations and the file holds one, so it has to be the          one nothing else in the file can answer for"
     );
 }
@@ -676,8 +691,8 @@ z-holder = \"com.example:holder:1.0.0\"
         "the variant that chose this coordinate is the redirect's; the one published here only          confirms where the chain ended, and recording it against the redirect's declaration          would name a variant that declaration never offered"
     );
     assert_eq!(
-        selection.from.as_deref(),
-        Some("com.example:split:1.0.0"),
+        selection.from,
+        vec!["com.example:split:1.0.0".to_string()],
         "and the declaration nothing else in the file can answer for is still the one kept"
     );
 }
@@ -709,6 +724,43 @@ z-holder = \"com.example:holder2:1.0.0\"
         edges.contains(&"split-jvm"),
         "the dependency `holder2` declared resolves to this coordinate, so the graph has to          carry the edge: {edges:?}"
     );
+}
+
+/// Two declarations whose variants name the same artifact are both answered by
+/// the one coordinate, and the file holds a declaration per reach. Keeping only
+/// the first left the second answered by nothing, which reads as a stale lock
+/// and resolves the graph again on every build.
+#[tokio::test]
+async fn a_coordinate_two_declarations_point_at_answers_for_both() {
+    let server = repository().await;
+    let both = "
+[dependencies]
+split = \"com.example:split:1.0.0\"
+split-too = \"com.example:split-too:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+
+    assert_eq!(
+        artifact(&result, "split-jvm")
+            .selection
+            .as_ref()
+            .map(|s| s.from.clone())
+            .unwrap_or_default(),
+        vec![
+            "com.example:split-too:1.0.0".to_string(),
+            "com.example:split:1.0.0".to_string()
+        ],
+        "the coordinate answers both declarations, sorted rather than in the order the walk          happened to reach them"
+    );
+
+    let lock = as_lockfile(&result);
+    for declaration in ["com.example:split:1.0.0", "com.example:split-too:1.0.0"] {
+        assert!(
+            lock.covers_declarations(&[(declaration.to_string(), vec!["jvm".to_string()])]),
+            "nothing else in the file can answer for {declaration}, so this package has to"
+        );
+    }
 }
 
 #[tokio::test]
@@ -854,7 +906,7 @@ fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
         targets: vec![],
         packaging: None,
         selection: Some(kargo_core::lockfile::Selection {
-            from: Some(from.to_string()),
+            from: vec![from.to_string()],
             variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
         }),
         dependencies: vec![],
@@ -875,8 +927,8 @@ async fn unreachable_metadata_replays_the_placement_the_lockfile_recorded() {
         artifact(&again, "lib-jvm")
             .selection
             .as_ref()
-            .and_then(|s| s.from.as_deref()),
-        Some("com.example:lib:1.0.0"),
+            .map(|s| s.from.clone()),
+        Some(vec!["com.example:lib:1.0.0".to_string()]),
         "a lockfile exists to make resolution reproducible, so metadata that cannot be reached          must not quietly rewrite the coordinate a declaration resolved to"
     );
     assert!(
@@ -934,8 +986,8 @@ async fn rebuilding_the_lockfile_keeps_a_selection_it_cannot_re_derive() {
         artifact(&again, "lib-jvm")
             .selection
             .as_ref()
-            .and_then(|s| s.from.as_deref()),
-        Some("com.example:lib:1.0.0"),
+            .map(|s| s.from.clone()),
+        Some(vec!["com.example:lib:1.0.0".to_string()]),
         "`kargo lock` re-settles every version, which is its job, but rewriting which platform          artifact a declaration resolved to is not -- least of all because a `.module` could          not be read"
     );
 }
@@ -987,11 +1039,8 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
          answers for that target rather than for the whole declaration"
     );
     assert_eq!(
-        artifact(&again, "lib-jvm")
-            .selection
-            .as_ref()
-            .and_then(|s| s.from.as_deref()),
-        Some("com.example:lib:1.0.0"),
+        artifact(&again, "lib-jvm").selection.as_ref().map(|s| s.from.clone()),
+        Some(vec!["com.example:lib:1.0.0".to_string()]),
         "while the target that was recorded keeps the placement the file holds"
     );
 }
@@ -1007,7 +1056,7 @@ async fn unreachable_metadata_keeps_a_variant_chosen_at_the_coordinate_itself() 
         targets: Vec::new(),
         package: vec![kargo_core::lockfile::LockedPackage {
             selection: Some(kargo_core::lockfile::Selection {
-                from: None,
+                from: Vec::new(),
                 variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
             }),
             ..recorded("lib-jvm", "com.example:lib-jvm:1.0.0")
@@ -1166,8 +1215,8 @@ relay = \"com.example:relay:1.0.0\"
         artifact(&result, "relay-jvm")
             .selection
             .as_ref()
-            .and_then(|s| s.from.as_deref()),
-        Some("com.example:relay:1.0.0"),
+            .map(|s| s.from.clone()),
+        Some(vec!["com.example:relay:1.0.0".to_string()]),
         "the intermediate coordinate is not what the manifest named, so recording it leaves \
          nothing able to recognise the declaration this artifact answers"
     );
