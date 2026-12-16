@@ -103,12 +103,9 @@ check after that is automatic.
 | `scope` | string | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. |
 | `targets` | list | Targets whose graph includes this package. Absent means all of them. |
 | `packaging` | string | What the package publishes, when that is not a jar: `aar` for an Android library. |
-| `pom-fallback` | bool | Set when the module metadata this package's POM promised could not be read, so the POM named the artifact. Absent means it was not needed or was read. See [`pom-fallback`](#pom-fallback). |
+| `pom-fallback` | bool | Present when Kargo could not read the package's Gradle module metadata and used its POM instead. See [`pom-fallback`](#pom-fallback). |
 
 ### `pom-fallback`
-
-Written only when the module metadata a package's POM promised could not be
-read, so the POM named the artifact instead:
 
 ```toml
 [[package]]
@@ -118,14 +115,24 @@ version = "3.0.0"
 pom-fallback = true
 ```
 
-The build goes ahead — the POM is enough to compile against — but the lockfile
-says the variant selection it describes never happened, so the next build asks
-again rather than treating an outage as the answer. One marked package makes the
-whole file stale, dependency or declaration alike: a library two levels down
-falls back the same way, and nothing else in the file asks after it.
+A multiplatform library publishes Gradle module metadata beside its POM, saying
+which artifact belongs to which platform. This line means Kargo could not read
+that file for this package and used the POM instead, which offers one artifact
+to every platform.
 
-A coordinate that publishes no module metadata at all never carries the mark:
-there was nothing to select, and nothing to ask again for.
+Your build still works — the POM is enough to compile against — but Kargo stops
+treating the lockfile as current, because the per-platform choice it should
+record was never made. The next build resolves again and asks for the file once
+more, and when the repository answers, the line goes away.
+
+One of these makes the whole lockfile out of date, not only the package it sits
+on: any dependency can be the one that got the plain POM.
+
+It usually means a repository was briefly unreachable, and the next build clears
+it. If it comes back every time, see
+[Troubleshooting](../guide/troubleshooting.md). Libraries that publish no module
+metadata at all — most of Maven Central — never get this line, because there is
+no per-platform choice to make for them.
 
 ### `[package.selection]`
 
@@ -137,22 +144,24 @@ POM:
 
 | Field | Type | Description |
 |---|---|---|
-| `from` | string | The `group:artifact:version` whose declaration this answers, when a variant pointed here. Absent means this package's own coordinate, which is what a variant published without a redirect selects. |
+| `from` | string | The dependency whose variant resolved to this package, as `group:artifact:version`. Absent when the variant is this package's own, which is the usual case. |
 | `variants` | table | The variant each target took, by target name. |
 
 A target can also reach the package through another dependency's POM, which
 names an artifact outright and chooses no variant. Such a target appears in
 `targets` without appearing here.
 
-A dependency whose variant sits at its own coordinate — `kotlin-stdlib` is the
-one every project has — records only what each target chose:
+Usually the variant belongs to the package itself — `kotlin-stdlib` is the one
+every project has — and the entry records only which variant each platform
+took:
 
 ```toml
 [package.selection.variants]
 jvm = "jvmApiElements"
 ```
 
-One a variant pointed at says where it was asked for as well:
+When a dependency's variant points at a different artifact, the entry also says
+which dependency that was:
 
 ```toml
 [package.selection]
@@ -163,13 +172,9 @@ jvm = "jvmApiElements-published"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
 
-A package always answers its own coordinate, so a declaration of
-`kotlinx-coroutines-core-jvm` is covered by the entry being there at all,
-whether or not anything redirected to it.
-
-Where two declarations' variants name the same artifact — which is rare — the
-section repeats, one entry per declaration, each with the targets that
-declaration sent here:
+Rarely, two of your dependencies resolve to the same artifact through
+different variants. The section then repeats, once for each dependency that led
+here, so each keeps the platforms it brought:
 
 ```toml
 [[package.selection]]
@@ -185,8 +190,8 @@ from = "io.ktor:ktor-client-cio:3.0.0"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
 
-The variant one declaration chose for a target says nothing about where another
-sent that target, which is why they are not merged into one table.
+Each entry keeps its own platforms, because the variant one dependency chose
+says nothing about where another dependency sent the same platform.
 
 The section is absent for everything a POM named by itself, which on Maven
 Central is still most things.
