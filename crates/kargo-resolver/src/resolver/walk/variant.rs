@@ -99,13 +99,17 @@ fn replaying(placed: &Placed, wanted: &[KotlinTarget]) -> Option<Placement> {
     })
 }
 
-fn staying(entry: &QueueEntry, targets: Vec<KotlinTarget>) -> Placement {
+fn staying(entry: &QueueEntry, targets: Vec<KotlinTarget>, recorded: Option<&Placed>) -> Placement {
+    let variants = targets
+        .iter()
+        .filter_map(|&target| Some((target.to_string(), recorded?.chose(target)?.to_string())))
+        .collect();
     Placement {
         group: entry.group.clone(),
         artifact: entry.artifact.clone(),
         version: entry.version.clone(),
         targets,
-        variants: BTreeMap::new(),
+        variants,
     }
 }
 
@@ -223,7 +227,11 @@ impl Walk<'_> {
             wanted.retain(|target| !placement.targets.contains(target));
             placements.push(placement);
         }
-        if placements.is_empty() {
+
+        // Not one to requeue -- it is a variant chosen here -- but the targets
+        // it names still hold the choice the file recorded for them.
+        let here = recorded.iter().find(|placed| placed.is_at(&entry.coord_key()));
+        if placements.is_empty() && here.is_none() {
             return Vec::new();
         }
 
@@ -236,7 +244,7 @@ impl Walk<'_> {
         // is left to answer it -- for that target, not for the declaration,
         // whose other platforms were recorded and still hold.
         if !wanted.is_empty() {
-            placements.push(staying(entry, wanted));
+            placements.push(staying(entry, wanted, here));
         }
         placements
     }

@@ -139,15 +139,28 @@ impl QueueEntry {
     pub fn staying_at(self, targets: Vec<KotlinTarget>, chose: std::collections::BTreeMap<String, String>) -> Self {
         let coordinate = self.coord_key();
         let mut narrowed = self.narrowed_to(targets);
+        let chosen: Vec<(String, String)> = narrowed
+            .targets
+            .iter()
+            .filter_map(|target| {
+                let name = target.to_string();
+                Some((name.clone(), chose.get(&name)?.clone()))
+            })
+            .collect();
+
+        // Nothing chosen and nothing carried records nothing: this is the POM
+        // fallback, and a selection naming no variant would read as a choice
+        // that was made.
+        if chosen.is_empty() && narrowed.selection.is_none() {
+            return narrowed;
+        }
+
         let selection = narrowed.selection.get_or_insert_with(|| Selection {
             from: None,
             variants: std::collections::BTreeMap::new(),
         });
-        for target in &narrowed.targets {
-            let name = target.to_string();
-            if let Some(variant) = chose.get(&name) {
-                selection.variants.entry(name).or_insert_with(|| variant.clone());
-            }
+        for (target, variant) in chosen {
+            selection.variants.entry(target).or_insert(variant);
         }
         if selection.from.as_ref() == Some(&coordinate) {
             selection.from = None;

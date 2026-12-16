@@ -134,6 +134,33 @@ async fn serve_two_versions(server: &MockServer) {
     .await;
 }
 
+// A redirect whose variant is named differently from the one its target
+// publishes for itself, which is what makes it visible when the two disagree.
+async fn serve_split_names(server: &MockServer) {
+    serve(server, "split", "pom", pom("split", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "split",
+        "module",
+        module("split", &[redirecting_variant("splitRoot", "jvm", None, "split-jvm")]),
+    )
+    .await;
+
+    // Reaches the coordinate the redirect points at from a POM, which is the
+    // second reach: it chooses the variant published there rather than the one
+    // that redirected.
+    serve(server, "holder", "pom", pom("holder", "1.0.0", false, &["split-jvm"])).await;
+
+    serve(server, "split-jvm", "pom", pom("split-jvm", "1.0.0", true, &[])).await;
+    serve(
+        server,
+        "split-jvm",
+        "module",
+        module("split", &[own_variant("splitLeaf", "jvm", None)]),
+    )
+    .await;
+}
+
 async fn serve_multiplatform(server: &MockServer) {
     serve(server, "lib", "pom", pom("lib", "1.0.0", true, &["lib-jvm"])).await;
     serve(
@@ -298,6 +325,7 @@ async fn repository() -> MockServer {
     serve_multiplatform(&server).await;
     serve_jvm_only(&server).await;
     serve_two_versions(&server).await;
+    serve_split_names(&server).await;
 
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(404))
@@ -617,6 +645,39 @@ z-redirects = \"com.example:lib:1.0.0\"
     );
 }
 
+/// The two reaches disagree about which variant the JVM took, and the file
+/// holds one. `merge_reach` replaced what it had, so a coordinate reached by a
+/// redirect and then at its own coordinate recorded `from` naming the
+/// declaration beside a variant that declaration never offered.
+#[tokio::test]
+async fn a_redirects_variant_survives_a_later_reach_at_the_coordinate() {
+    let server = repository().await;
+    // The keys order the direct dependencies, so the redirect is placed first
+    // and the coordinate it points at is reached again on its own afterwards.
+    let both = "
+[dependencies]
+a-redirects = \"com.example:split:1.0.0\"
+z-holder = \"com.example:holder:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+    let selection = artifact(&result, "split-jvm")
+        .selection
+        .as_ref()
+        .expect("the redirect recorded one");
+
+    assert_eq!(
+        selection.variants.get("jvm").map(String::as_str),
+        Some("splitRoot"),
+        "the variant that chose this coordinate is the redirect's; the one published here only          confirms where the chain ended, and recording it against the redirect's declaration          would name a variant that declaration never offered"
+    );
+    assert_eq!(
+        selection.from.as_deref(),
+        Some("com.example:split:1.0.0"),
+        "and the declaration nothing else in the file can answer for is still the one kept"
+    );
+}
+
 #[tokio::test]
 async fn a_target_only_dependency_is_resolved_for_that_target_alone() {
     let server = repository().await;
@@ -899,6 +960,43 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
             .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "while the target that was recorded keeps the placement the file holds"
+    );
+}
+
+/// A variant chosen at the coordinate it was asked for is recorded now, so an
+/// outage has something to lose: the replay used to skip any record at the
+/// entry's own coordinate, which resolved it from its POM and dropped the
+/// choice the file held.
+#[tokio::test]
+async fn unreachable_metadata_keeps_a_variant_chosen_at_the_coordinate_itself() {
+    let outage = without_metadata().await;
+    let lock = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
+        package: vec![kargo_core::lockfile::LockedPackage {
+            selection: Some(kargo_core::lockfile::Selection {
+                from: None,
+                variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
+            }),
+            ..recorded("lib-jvm", "com.example:lib-jvm:1.0.0")
+        }],
+    };
+    let declares = "
+[dependencies]
+lib-jvm = \"com.example:lib-jvm:1.0.0\"
+";
+
+    let again = resolve_with(&outage, declares, Some(&lock))
+        .await
+        .expect("the POM is still served");
+
+    assert_eq!(
+        artifact(&again, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
+        Some("jvmApiElements"),
+        "metadata that cannot be reached is not a reason to forget which variant the last          resolution chose here"
     );
 }
 
