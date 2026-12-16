@@ -19,7 +19,7 @@ group = "com.google.dagger"
 version = "2.59.2"
 checksum = "f449e1b07cc65dce15e3df8316d0d3a27ee601601abf957074fe810f545feab5"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "kapt"]
 
 [[package.dependencies]]
 name = "jspecify"
@@ -40,6 +40,11 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "kapt"
 
 [[package.dependencies]]
+name = "kotlin-stdlib"
+group = "org.jetbrains.kotlin"
+version = "2.3.0"
+
+[[package.dependencies]]
 name = "checker-compat-qual"
 group = "org.checkerframework"
 version = "2.5.3"
@@ -48,6 +53,11 @@ version = "2.5.3"
 name = "incap"
 group = "net.ltgt.gradle.incap"
 version = "0.2"
+
+[[package.dependencies]]
+name = "javax.inject"
+group = "javax.inject"
+version = "1"
 
 [[package.dependencies]]
 name = "kotlinpoet"
@@ -86,6 +96,11 @@ version = "3.0.2"
 
 [[package.dependencies]]
 name = "dagger-spi"
+group = "com.google.dagger"
+version = "2.59.2"
+
+[[package.dependencies]]
+name = "dagger"
 group = "com.google.dagger"
 version = "2.59.2"
 
@@ -222,7 +237,7 @@ group = "jakarta.inject"
 version = "2.0.1"
 checksum = "f7dc98062fccf14126abb751b64fab12c312566e8cbdc8483598bffcea93af7c"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "kapt"]
 dependencies = []
 
 [[package]]
@@ -231,7 +246,7 @@ group = "javax.inject"
 version = "1"
 checksum = "91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "kapt"]
 dependencies = []
 
 [[package]]
@@ -270,7 +285,7 @@ group = "org.jetbrains"
 version = "13.0"
 checksum = "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
 source = "https://repo.maven.apache.org/maven2"
-scope = "test"
+scope = ["kapt", "test"]
 dependencies = []
 
 [[package]]
@@ -296,7 +311,7 @@ group = "org.jetbrains.kotlin"
 version = "2.3.0"
 checksum = "887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1"
 source = "https://repo.maven.apache.org/maven2"
-scope = "test"
+scope = ["kapt", "test"]
 
 [package.selection.variants]
 jvm = "jvmApiElements"
@@ -348,7 +363,7 @@ group = "org.jspecify"
 version = "1.0.0"
 checksum = "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "kapt"]
 dependencies = []
 
 [package.selection.variants]

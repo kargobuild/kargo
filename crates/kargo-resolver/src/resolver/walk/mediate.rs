@@ -5,7 +5,6 @@ use kargo_maven::pom::{Dependency, Pom};
 
 use crate::conflict::Conflict;
 
-use super::super::broader_scope;
 use super::super::request::{Override, QueueEntry, Request};
 use super::Walk;
 
@@ -40,30 +39,28 @@ impl Walk<'_> {
         true
     }
 
-    // Distance decides the version; breadth decides the scope and the targets.
-    // An artifact a compile path needs must not stay off the compile
-    // classpath, and one a second platform needs must not be recorded for only
-    // the first. The subtree inherits both, so either widening replays it.
+    // Distance decides the version; a second path decides what else the node
+    // is needed for. An artifact a compile path needs must not stay off the
+    // compile classpath, and one a second platform needs must not be recorded
+    // for only the first. The subtree inherits both, so either replays it.
     pub(super) fn widen(&mut self, entry: &QueueEntry, key: &str) {
         let Some(node) = self.graph.find(key) else {
             return;
         };
-        let broader = broader_scope(&self.graph.node(node).scope, &entry.scope);
-        let reached_more = self.also_reached_for(entry, node);
-        if broader.is_none() && !reached_more {
+        if !self.also_reached_for(entry, node) {
             return;
         }
 
-        if let Some(broader) = broader.clone() {
-            self.graph.set_scope(node, broader);
-        }
         self.link(entry, node);
 
         let settled = QueueEntry {
             group: entry.group.clone(),
             artifact: entry.artifact.clone(),
             version: self.graph.node(node).version.clone(),
-            scope: broader.unwrap_or_else(|| self.graph.node(node).scope.clone()),
+            // This path's own scope, not the node's broadest: the subtree
+            // under a test path is needed for tests, however else the
+            // coordinate above it is needed.
+            scope: entry.scope.clone(),
             depth: entry.depth,
             parent_key: entry.parent_key.clone(),
             exclusions: entry.exclusions.clone(),

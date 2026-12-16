@@ -120,7 +120,7 @@ mod tests {
             version: "1.0.0".into(),
             checksum: checksum.map(Into::into),
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],

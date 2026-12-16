@@ -13,7 +13,7 @@ fn round_trip_serialize_deserialize() {
             version: "1.9.0".to_string(),
             checksum: Some("abc123".to_string()),
             source: Some("maven".to_string()),
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             dependencies: vec![LockedDependencyRef {
@@ -25,7 +25,7 @@ fn round_trip_serialize_deserialize() {
         }],
     };
 
-    let serialized = lockfile.to_string_pretty().unwrap();
+    let serialized = lockfile.to_toml().unwrap();
     let deserialized: Lockfile = toml::from_str(&serialized).unwrap();
 
     assert_eq!(deserialized.package.len(), 1);
@@ -46,7 +46,7 @@ fn lockfile_empty_packages_serializes_deserializes() {
         targets: Vec::new(),
         package: vec![],
     };
-    let serialized = lockfile.to_string_pretty().unwrap();
+    let serialized = lockfile.to_toml().unwrap();
     let deserialized: Lockfile = toml::from_str(&serialized).unwrap();
     assert!(deserialized.package.is_empty());
 }
@@ -59,7 +59,7 @@ fn generate_sorted_lockfile() {
             group: "org.z".to_string(),
             artifact: "z-lib".to_string(),
             version: "1.0".to_string(),
-            scope: Some("compile".to_string()),
+            scope: vec!["compile".to_string()],
             source: None,
             checksum: None,
             targets: vec![],
@@ -72,7 +72,7 @@ fn generate_sorted_lockfile() {
             group: "org.a".to_string(),
             artifact: "a-lib".to_string(),
             version: "2.0".to_string(),
-            scope: Some("compile".to_string()),
+            scope: vec!["compile".to_string()],
             source: None,
             checksum: None,
             targets: vec![],
@@ -100,7 +100,7 @@ fn generate_round_trips_through_toml() {
             group: "org.example".to_string(),
             artifact: "lib".to_string(),
             version: "1.0".to_string(),
-            scope: Some("compile".to_string()),
+            scope: vec!["compile".to_string()],
             source: Some("https://repo.maven.apache.org/maven2".to_string()),
             checksum: Some("abc123".to_string()),
             targets: vec!["jvm".to_string()],
@@ -111,7 +111,7 @@ fn generate_round_trips_through_toml() {
         vec!["jvm".to_string()],
     );
 
-    let toml_str = lf.to_string_pretty().unwrap();
+    let toml_str = lf.to_toml().unwrap();
     let parsed: Lockfile = toml::from_str(&toml_str).unwrap();
     assert_eq!(parsed.package.len(), 1);
     assert_eq!(parsed.package[0].targets, vec!["jvm"]);
@@ -133,7 +133,7 @@ fn is_up_to_date_check() {
             version: "1.0".to_string(),
             checksum: None,
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -156,7 +156,7 @@ fn locked_version_lookup() {
             version: "1.0".to_string(),
             checksum: None,
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -183,7 +183,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
             version: "2.3.0".into(),
             checksum: Some("abc123".into()),
             source: Some("https://repo.maven.apache.org/maven2".into()),
-            scope: Some("compile".into()),
+            scope: vec!["compile".into()],
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -286,7 +286,7 @@ fn serializing_round_trips_through_a_string() {
             version: "1.0.0".into(),
             checksum: None,
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec!["jvm".into()],
             packaging: None,
             dependencies: vec![],
@@ -294,7 +294,7 @@ fn serializing_round_trips_through_a_string() {
         }],
     };
 
-    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let text = lockfile.to_toml().expect("the lockfile serializes");
     let parsed: Lockfile = toml::from_str(&text).expect("and parses back");
 
     assert_eq!(parsed.package[0].targets, vec!["jvm".to_string()]);
@@ -327,7 +327,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 version: "1.0.0".into(),
                 checksum: None,
                 source: None,
-                scope: None,
+                scope: Vec::new(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -340,7 +340,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 version: "1.0.0".into(),
                 checksum: None,
                 source: None,
-                scope: None,
+                scope: Vec::new(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -362,7 +362,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
         version: "1.0.0".to_string(),
         checksum: None,
         source: None,
-        scope: scope.map(str::to_string),
+        scope: scope.map(str::to_string).into_iter().collect(),
         targets: vec![],
         packaging: None,
         dependencies: vec![],
@@ -422,7 +422,7 @@ fn a_jar_entry_writes_no_packaging_line() {
         package: vec![scoped("lib", Some("compile"))],
     };
 
-    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let text = lockfile.to_toml().expect("the lockfile serializes");
 
     assert!(
         !text.contains("packaging"),
@@ -445,7 +445,7 @@ fn an_aar_entry_round_trips_its_packaging() {
         package: vec![appcompat],
     };
 
-    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let text = lockfile.to_toml().expect("the lockfile serializes");
     let parsed: Lockfile = toml::from_str(&text).expect("and parses back");
 
     assert_eq!(
@@ -614,7 +614,7 @@ fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
             group: "org.jetbrains.kotlinx".to_string(),
             artifact: "kotlinx-coroutines-core-jvm".to_string(),
             version: "1.11.0".to_string(),
-            scope: Some("compile".to_string()),
+            scope: vec!["compile".to_string()],
             source: None,
             checksum: None,
             targets: targets.iter().map(|t| (*t).to_string()).collect(),
@@ -638,7 +638,7 @@ fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
 fn a_selected_variant_survives_the_toml_round_trip() {
     let lockfile = multiplatform(&[("jvm", "jvmApiElements-published")], &["jvm"]);
 
-    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let text = lockfile.to_toml().expect("the lockfile serializes");
     let read: Lockfile = toml::from_str(&text).expect("and reads back");
 
     assert_eq!(
@@ -657,7 +657,7 @@ fn a_selected_variant_survives_the_toml_round_trip() {
 fn a_package_with_no_variant_selection_writes_no_table() {
     let lockfile = multiplatform(&[], &[]);
 
-    let text = lockfile.to_string_pretty().expect("the lockfile serializes");
+    let text = lockfile.to_toml().expect("the lockfile serializes");
 
     assert!(
         !text.contains("selection"),
@@ -744,7 +744,7 @@ fn one_selection_is_written_as_a_table_and_several_as_an_array() {
             ..scoped("lib", None)
         }],
     };
-    let text = single.to_string_pretty().expect("a lockfile serializes");
+    let text = single.to_toml().expect("a lockfile serializes");
     assert!(
         text.contains("[package.selection.variants]") && !text.contains("[[package.selection]]"),
         "one declaration is the shape every reader already knows: {text}"
@@ -757,7 +757,7 @@ fn one_selection_is_written_as_a_table_and_several_as_an_array() {
             ..scoped("lib", None)
         }],
     };
-    let text = both.to_string_pretty().expect("a lockfile serializes");
+    let text = both.to_toml().expect("a lockfile serializes");
     assert!(
         text.contains("[[package.selection]]"),
         "and two of them need an entry each: {text}"
@@ -809,7 +809,7 @@ fn a_lockfile_with_no_selections_covers_every_target() {
             version: "33.0.0-jre".into(),
             checksum: None,
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             selection: Vec::new(),
@@ -874,7 +874,7 @@ fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackag
         group: "org.jetbrains.kotlinx".to_string(),
         artifact: artifact.to_string(),
         version: "1.11.0".to_string(),
-        scope: Some("compile".to_string()),
+        scope: vec!["compile".to_string()],
         source: None,
         checksum: None,
         targets: targets.iter().map(|t| (*t).to_string()).collect(),

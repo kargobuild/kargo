@@ -44,8 +44,8 @@ pub struct ResolvedArtifact {
     pub artifact: String,
     /// The version resolution settled on.
     pub version: String,
-    /// `compile`, `test`, `ksp` or `kapt`: which classpaths it belongs on.
-    pub scope: String,
+    /// Every scope it was reached in.
+    pub scope: Vec<String>,
     /// Packaging to record in the lockfile.
     pub packaging: String,
     /// URL of the repository it was found in, if that is known.
@@ -125,10 +125,10 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
 
     let root = ResolvedNode {
         pom_fallback: false,
+        scope: Vec::new(),
         group: manifest.package.group.clone().unwrap_or_default(),
         artifact: manifest.package.name.clone(),
         version: manifest.package.version.clone(),
-        scope: "compile".to_string(),
         packaging: kargo_maven::repository::JAR_PACKAGING.to_string(),
         targets: Vec::new(),
         selection: Vec::new(),
@@ -270,6 +270,14 @@ pub fn declarations(manifest: &Manifest) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// Each declaration's coordinate and the scope it is declared in.
+pub fn declared_scopes(manifest: &Manifest) -> Vec<(String, String)> {
+    collect_direct_deps(manifest)
+        .into_iter()
+        .map(|declared| (declared.coord.to_string(), declared.scope))
+        .collect()
+}
+
 fn resolve_dep_coordinate(dep: &Dependency, _name: &str, manifest: &Manifest) -> Option<MavenCoordinate> {
     match dep {
         Dependency::Short(s) => MavenCoordinate::parse(s),
@@ -314,23 +322,6 @@ fn propagate_scope(parent_scope: &str, dep_scope: &str) -> String {
     .to_string()
 }
 
-// How much of the build a scope reaches. The tool scopes are absent on purpose:
-// a processor jar must not be widened onto the compile classpath.
-fn breadth(scope: &str) -> Option<u8> {
-    match scope {
-        "test" => Some(0),
-        "provided" => Some(1),
-        "runtime" => Some(2),
-        "compile" => Some(3),
-        _ => None,
-    }
-}
-
-fn broader_scope(current: &str, candidate: &str) -> Option<String> {
-    let (now, then) = (breadth(current)?, breadth(candidate)?);
-    (then > now).then(|| candidate.to_string())
-}
-
 fn build_artifact_list(graph: &Graph) -> Vec<ResolvedArtifact> {
     let mut artifacts = Vec::new();
     for node in graph.all_nodes() {
@@ -352,10 +343,10 @@ fn build_artifact_list(graph: &Graph) -> Vec<ResolvedArtifact> {
             .collect();
 
         artifacts.push(ResolvedArtifact {
+            scope: node.scope.clone(),
             group: node.group.clone(),
             artifact: node.artifact.clone(),
             version: node.version.clone(),
-            scope: node.scope.clone(),
             packaging: node.packaging.clone(),
             source: String::new(),
             checksum: None,

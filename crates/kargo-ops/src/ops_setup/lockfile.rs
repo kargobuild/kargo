@@ -98,6 +98,9 @@ fn covers_the_build(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile
     if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
         return false;
     }
+    if !lockfile.covers_scopes(&kargo_resolver::resolver::declared_scopes(manifest)) {
+        return false;
+    }
     // Asked of the file rather than of a declaration: a transitive package
     // falls back to its POM the same way, and the manifest never named it.
     if lockfile.has_pom_fallback() {
@@ -121,11 +124,13 @@ fn covers_the_build(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile
 // graph -- a network round trip per direct dependency -- to recover JARs it
 // would not put on a classpath.
 fn is_missing_from_cache(pkg: &LockedPackage, cache: &LocalCache) -> bool {
-    let scope = pkg.scope.as_deref().unwrap_or("compile");
-    if matches!(
-        scope,
-        "ksp" | "kapt" | crate::ops_fetch::DEV_SCOPE | kargo_core::lockfile::TOOL_SCOPE
-    ) {
+    let never_opened = |scope: &str| {
+        matches!(
+            scope,
+            "ksp" | "kapt" | crate::ops_fetch::DEV_SCOPE | kargo_core::lockfile::TOOL_SCOPE
+        )
+    };
+    if !pkg.scope.is_empty() && pkg.scope.iter().all(|scope| never_opened(scope)) {
         return false;
     }
 
@@ -294,12 +299,78 @@ mod tests {
             version: "1.0.0".into(),
             checksum: checksum.map(str::to_string),
             source: None,
-            scope: None,
+            scope: Vec::new(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
             selection: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_dev_dependency_the_file_records_more_broadly_is_not_stale() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        write(
+            &tmp.path().join("Kargo.toml"),
+            format!(
+                "{MANIFEST}[dev-dependencies]
+mockk = \"com.example:mockk:1.0.0\"
+"
+            )
+            .as_bytes(),
+        );
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"0.1.0\"
+
+[[package]]
+name = \"mockk\"
+group = \"com.example\"
+version = \"1.0.0\"
+scope = \"compile\"
+",
+        );
+        cache_jar(tmp.path(), "com.example", "mockk", "1.0.0");
+        let manifest = Manifest::from_path(&tmp.path().join("Kargo.toml")).expect("the fixture manifest is valid");
+
+        assert!(
+            !resolving(tmp.path(), &manifest, &lockfile_path),
+            "something else compiles against it, which is the test path as well, so asking for the              literal test scope beside it would re-resolve the graph on every build"
+        );
+    }
+
+    #[test]
+    fn a_dependency_moved_out_of_dev_dependencies_is_stale() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        write(
+            &tmp.path().join("Kargo.toml"),
+            format!(
+                "{MANIFEST}[dependencies]
+mockk = \"com.example:mockk:1.0.0\"
+"
+            )
+            .as_bytes(),
+        );
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"0.1.0\"
+
+[[package]]
+name = \"mockk\"
+group = \"com.example\"
+version = \"1.0.0\"
+scope = \"test\"
+",
+        );
+        cache_jar(tmp.path(), "com.example", "mockk", "1.0.0");
+        let manifest = Manifest::from_path(&tmp.path().join("Kargo.toml")).expect("the fixture manifest is valid");
+
+        assert!(
+            resolving(tmp.path(), &manifest, &lockfile_path),
+            "the manifest now compiles against what it used to only test with, and a file that              records the test scope keeps it off the compile classpath however current its version              looks"
+        );
     }
 
     #[test]
@@ -465,11 +536,23 @@ mod tests {
     fn a_processor_jar_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut processor = locked("room-compiler", None);
-        processor.scope = Some("ksp".to_string());
+        processor.scope = vec!["ksp".to_string()];
 
         assert!(
             !is_missing_from_cache(&processor, &cache),
             "a KSP JAR is fetched by the pass that needs it, so its absence says nothing"
+        );
+    }
+
+    #[test]
+    fn a_processor_the_code_also_compiles_against_still_has_to_be_cached() {
+        let cache = LocalCache::new(Path::new("nowhere"));
+        let mut processor = locked("room-compiler", None);
+        processor.scope = vec!["compile".to_string(), "ksp".to_string()];
+
+        assert!(
+            is_missing_from_cache(&processor, &cache),
+            "the build puts this JAR on the compile classpath as well, so the exemption the              processor scope would earn does not apply"
         );
     }
 
@@ -480,7 +563,7 @@ mod tests {
     fn a_tool_jar_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut tool = locked("junit-platform-console-standalone", None);
-        tool.scope = Some(kargo_core::lockfile::TOOL_SCOPE.to_string());
+        tool.scope = vec![kargo_core::lockfile::TOOL_SCOPE.to_string()];
 
         assert!(
             !is_missing_from_cache(&tool, &cache),
@@ -496,7 +579,7 @@ mod tests {
     fn a_dev_dependency_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut dev = locked("kotlin-test", None);
-        dev.scope = Some(crate::ops_fetch::DEV_SCOPE.to_string());
+        dev.scope = vec![crate::ops_fetch::DEV_SCOPE.to_string()];
 
         assert!(
             !is_missing_from_cache(&dev, &cache),

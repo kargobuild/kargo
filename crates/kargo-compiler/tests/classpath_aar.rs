@@ -19,7 +19,7 @@ fn locked(group: &str, name: &str, packaging: Option<&str>) -> LockedPackage {
         version: VERSION.to_string(),
         checksum: None,
         source: None,
-        scope: Some("compile".to_string()),
+        scope: vec!["compile".to_string()],
         targets: Vec::new(),
         packaging: packaging.map(str::to_string),
         dependencies: Vec::new(),

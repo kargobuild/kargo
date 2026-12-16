@@ -53,8 +53,18 @@ pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) 
     let mut aars = Vec::new();
 
     for pkg in &lockfile.package {
-        let scope = pkg.scope.as_deref().unwrap_or("compile");
-        if scope == kargo_core::lockfile::TOOL_SCOPE || !needed_by(pkg, scope, target) {
+        if pkg.is_tool() {
+            continue;
+        }
+        // Every scope it was resolved in, not one: a processor the code also
+        // compiles against belongs on the processor path and the compile
+        // classpath both.
+        let wanted: Vec<&str> = pkg
+            .scopes()
+            .into_iter()
+            .filter(|scope| needed_by(pkg, scope, target))
+            .collect();
+        if wanted.is_empty() {
             continue;
         }
 
@@ -62,11 +72,13 @@ pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) 
             continue;
         };
 
-        match scope {
-            "test" => test_only_jars.push(entry),
-            "ksp" => ksp_jars.push(entry),
-            "kapt" => kapt_jars.push(entry),
-            _ => compile_jars.push(entry),
+        for scope in wanted {
+            match scope {
+                "test" => test_only_jars.push(entry.clone()),
+                "ksp" => ksp_jars.push(entry.clone()),
+                "kapt" => kapt_jars.push(entry.clone()),
+                _ => compile_jars.push(entry.clone()),
+            }
         }
     }
 

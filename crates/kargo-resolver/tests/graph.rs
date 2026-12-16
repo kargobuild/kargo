@@ -5,11 +5,11 @@ use kargo_resolver::graph::{DepEdge, Graph, ResolvedNode};
 
 fn make_node(group: &str, artifact: &str, version: &str) -> ResolvedNode {
     ResolvedNode {
+        scope: Vec::new(),
         pom_fallback: false,
         group: group.to_string(),
         artifact: artifact.to_string(),
         version: version.to_string(),
-        scope: "compile".to_string(),
         packaging: JAR_PACKAGING.to_string(),
         targets: vec![],
         selection: Vec::new(),
@@ -107,11 +107,11 @@ fn tree_groups_by_scope() {
 
     let a = g.add_node(make_node("org.a", "lib", "1.0"));
     let b = g.add_node(ResolvedNode {
+        scope: Vec::new(),
         pom_fallback: false,
         group: "org.b".into(),
         artifact: "test-lib".into(),
         version: "2.0".into(),
-        scope: "test".into(),
         packaging: JAR_PACKAGING.to_string(),
         targets: vec![],
         selection: Vec::new(),

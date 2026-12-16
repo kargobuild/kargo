@@ -21,8 +21,10 @@ pub struct ResolvedNode {
     pub artifact: String,
     /// The one version resolution settled on.
     pub version: String,
-    /// The scope the node was resolved in: `compile`, `test`, `ksp` or `kapt`.
-    pub scope: String,
+    /// Every scope the node was reached in. One for almost everything; more
+    /// when a coordinate is needed more than one way, such as a processor the
+    /// code also compiles against.
+    pub scope: Vec<String>,
     /// What the coordinate publishes.
     pub packaging: String,
     /// The targets that need it, when variant selection narrowed it to some
@@ -55,6 +57,8 @@ pub struct Reach {
     pub targets: Vec<String>,
     /// What variant selection decided on this path, if it decided anything.
     pub selection: Option<kargo_core::lockfile::Selection>,
+    /// The scope this path needs the node in.
+    pub scope: String,
     /// Whether this path took the coordinate from a POM because the module
     /// metadata that POM promised could not be read.
     pub pom_fallback: bool,
@@ -149,11 +153,6 @@ impl Graph {
         &self.graph[idx]
     }
 
-    /// Replace a placed node's scope, for a path that reaches it more broadly.
-    pub fn set_scope(&mut self, idx: NodeIndex, scope: String) {
-        self.graph[idx].scope = scope;
-    }
-
     /// Add what another path to a placed node needs it for: its targets, and
     /// the variants they chose.
     ///
@@ -178,6 +177,16 @@ impl Graph {
         if reach.pom_fallback && !node.selection.iter().any(answers_here) {
             node.pom_fallback = true;
         }
+        // A scope this node was not reached in before is growth: the path that
+        // brought it reaches the subtree under that scope, and a processor the
+        // code also compiles against needs both recorded rather than whichever
+        // arrived first.
+        if !node.scope.contains(&reach.scope) {
+            node.scope.push(reach.scope);
+            node.scope.sort();
+            grew = true;
+        }
+
         if let Some(reached_as) = reach.selection {
             if answers_here(&reached_as) {
                 node.pom_fallback = false;

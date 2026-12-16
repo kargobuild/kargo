@@ -179,7 +179,7 @@ fn selected<'a>(
     let mut to_download = survey.missing.clone();
     let verified = survey.verify(baseline)?;
     to_download.extend(verified.corrupted.iter().copied());
-    to_download.retain(|artifact| scope.wants(&artifact.scope));
+    to_download.retain(|artifact| artifact.scope.iter().any(|reached| scope.wants(reached)));
     Ok((to_download, verified))
 }
 

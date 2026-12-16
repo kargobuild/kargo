@@ -121,11 +121,11 @@ mod tests {
         let own = LocalCache::new(tmp.path());
         let mut resolved = resolves_to_nothing();
         resolved.artifacts.push(kargo_resolver::resolver::ResolvedArtifact {
+            scope: Vec::new(),
             pom_fallback: false,
             group: "io.ktor".into(),
             artifact: "ktor-server-netty-jvm".into(),
             version: "3.6.2".into(),
-            scope: crate::ops_fetch::DEV_SCOPE.into(),
             packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
             source: String::new(),
             checksum: None,
@@ -152,11 +152,11 @@ mod tests {
         let own = LocalCache::new(tmp.path());
         let mut resolved = resolves_to_nothing();
         resolved.artifacts.push(kargo_resolver::resolver::ResolvedArtifact {
+            scope: Vec::new(),
             pom_fallback: false,
             group: "org.jetbrains.kotlin".into(),
             artifact: "kotlin-test".into(),
             version: "2.3.0".into(),
-            scope: crate::ops_fetch::DEV_SCOPE.into(),
             packaging: kargo_core::dependency::JAR_PACKAGING.to_string(),
             source: String::new(),
             checksum: None,

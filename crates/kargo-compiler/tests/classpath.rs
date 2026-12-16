@@ -35,12 +35,49 @@ fn locked(group: &str, name: &str, scope: &str) -> kargo_core::lockfile::LockedP
         version: "1.0.0".to_string(),
         checksum: None,
         source: None,
-        scope: Some(scope.to_string()),
+        scope: vec![scope.to_string()],
         targets: Vec::new(),
         packaging: None,
         dependencies: Vec::new(),
         selection: Vec::new(),
     }
+}
+
+fn named(jars: &[std::path::PathBuf]) -> Vec<String> {
+    jars.iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+        .collect()
+}
+
+/// Declared under `[ksp]` and depended on by something the project compiles:
+/// the jar runs the processor and the code calls into it, so it belongs on both
+/// paths. One scope per package put it on whichever was recorded.
+#[test]
+fn a_jar_that_is_a_processor_and_a_dependency_lands_on_both_paths() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    cached_jar(root, "com.example", "proc", "1.0.0");
+
+    let lockfile = kargo_core::lockfile::Lockfile {
+        targets: Vec::new(),
+        package: vec![kargo_core::lockfile::LockedPackage {
+            scope: vec!["compile".to_string(), "ksp".to_string()],
+            ..locked("com.example", "proc", "ksp")
+        }],
+    };
+
+    let cp = kargo_compiler::classpath::assemble(root, KotlinTarget::Jvm, &lockfile);
+
+    assert_eq!(
+        named(&cp.compile_jars),
+        vec!["proc-1.0.0.jar"],
+        "the code compiles against it, so it is on the compile classpath"
+    );
+    assert_eq!(
+        named(&cp.ksp_jars),
+        vec!["proc-1.0.0.jar"],
+        "and it is the processor, so it is on the processor path too"
+    );
 }
 
 #[test]

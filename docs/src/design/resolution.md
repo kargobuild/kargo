@@ -66,6 +66,10 @@ A transitive `compile` dependency stays `compile`. A transitive dependency of a
 all — which is why you sometimes have to declare something your dependency also
 uses.
 
+One package can be needed in several scopes at once: an annotation processor your
+code also compiles against is `ksp` and `compile` both. `Kargo.lock` records every
+scope a package was resolved in, and a build puts it on each of their classpaths.
+
 ## Exclusions
 
 ```toml

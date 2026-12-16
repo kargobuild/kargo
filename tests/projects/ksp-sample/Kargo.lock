@@ -10,7 +10,7 @@ group = "co.touchlab"
 version = "2.1.0"
 checksum = "86739675892fb1c17d6bd36d05347e89ff313957421bb01a45a743ce774e8e29"
 source = "https://repo.maven.apache.org/maven2"
-scope = "runtime"
+scope = ["ksp", "runtime"]
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
@@ -20,13 +20,18 @@ name = "stately-strict-jvm"
 group = "co.touchlab"
 version = "2.1.0"
 
+[[package.dependencies]]
+name = "kotlin-stdlib"
+group = "org.jetbrains.kotlin"
+version = "2.3.0"
+
 [[package]]
 name = "stately-concurrent-collections-jvm"
 group = "co.touchlab"
 version = "2.1.0"
 checksum = "0e0d9e7f20eaee18f7862309064c8db58ce6a3a861d8871f561546af63df1893"
 source = "https://repo.maven.apache.org/maven2"
-scope = "runtime"
+scope = ["ksp", "runtime"]
 dependencies = []
 
 [package.selection.variants]
@@ -38,7 +43,7 @@ group = "co.touchlab"
 version = "2.1.0"
 checksum = "581070db2802cbad81f6e6e2d9d2494835443153b314458d53aa43c68260c9fa"
 source = "https://repo.maven.apache.org/maven2"
-scope = "runtime"
+scope = ["ksp", "runtime"]
 dependencies = []
 
 [package.selection.variants]
@@ -62,7 +67,7 @@ group = "io.insert-koin"
 version = "2.0.0"
 checksum = "d3f9061eac934f97faed58c02c36402bb8f9074e52ada0e75164c86ae98c2882"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "ksp"]
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
@@ -78,7 +83,7 @@ group = "io.insert-koin"
 version = "4.0.2"
 checksum = "7e86a0deb3513e97b2308e45003ee2167ff3e8a8aaa8db6ce6ebf44bfa0dbc3c"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "ksp"]
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
@@ -108,6 +113,21 @@ jvm = "jvmApiElements-published"
 name = "symbol-processing-api"
 group = "com.google.devtools.ksp"
 version = "2.0.21-1.0.28"
+
+[[package.dependencies]]
+name = "kotlin-stdlib"
+group = "org.jetbrains.kotlin"
+version = "2.3.0"
+
+[[package.dependencies]]
+name = "koin-core-jvm"
+group = "io.insert-koin"
+version = "4.0.2"
+
+[[package.dependencies]]
+name = "koin-annotations-jvm"
+group = "io.insert-koin"
+version = "2.0.0"
 
 [[package]]
 name = "ktor-client-cio-jvm"
@@ -376,7 +396,7 @@ group = "org.jetbrains"
 version = "23.0.0"
 checksum = "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05"
 source = "https://repo.maven.apache.org/maven2"
-scope = "compile"
+scope = ["compile", "ksp"]
 dependencies = []
 
 [[package]]
@@ -384,11 +404,15 @@ name = "kotlin-stdlib"
 group = "org.jetbrains.kotlin"
 version = "2.3.0"
 checksum = "887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1"
-scope = "compile"
-dependencies = []
+scope = ["compile", "ksp"]
 
 [package.selection.variants]
 jvm = "jvmApiElements"
+
+[[package.dependencies]]
+name = "annotations"
+group = "org.jetbrains"
+version = "23.0.0"
 
 [[package]]
 name = "kotlin-test"
@@ -397,10 +421,14 @@ version = "2.3.0"
 checksum = "ae298a046eb9db6facb448685cb29f6ca77ab52afff1169b3fc52519de74da28"
 source = "https://repo.maven.apache.org/maven2"
 scope = "test"
-dependencies = []
 
 [package.selection.variants]
 jvm = "jvmApiElements"
+
+[[package.dependencies]]
+name = "kotlin-stdlib"
+group = "org.jetbrains.kotlin"
+version = "2.3.0"
 
 [[package]]
 name = "kotlinx-coroutines-core-jvm"
@@ -425,10 +453,19 @@ version = "1.10.1"
 checksum = "e5fa674e3da6a70fe1188fc0d65f86705379aeda34c59cbd30bd15c0e465b6cf"
 source = "https://repo.maven.apache.org/maven2"
 scope = "runtime"
-dependencies = []
 
 [package.selection.variants]
 jvm = "apiElements"
+
+[[package.dependencies]]
+name = "slf4j-api"
+group = "org.slf4j"
+version = "2.0.16"
+
+[[package.dependencies]]
+name = "kotlinx-coroutines-core-jvm"
+group = "org.jetbrains.kotlinx"
+version = "1.10.1"
 
 [[package]]
 name = "kotlinx-coroutines-test-jvm"
@@ -437,10 +474,19 @@ version = "1.10.1"
 checksum = "ac3f456c9e25c3fc01542dc208655d0583cd37b5f72c35856267b74bd1664ab6"
 source = "https://repo.maven.apache.org/maven2"
 scope = "test"
-dependencies = []
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
+
+[[package.dependencies]]
+name = "kotlinx-coroutines-core-jvm"
+group = "org.jetbrains.kotlinx"
+version = "1.10.1"
+
+[[package.dependencies]]
+name = "annotations"
+group = "org.jetbrains"
+version = "23.0.0"
 
 [[package]]
 name = "kotlinx-io-bytestring-jvm"
@@ -461,10 +507,14 @@ version = "0.6.0"
 checksum = "42523c80823d31ef59fae42c9252ef1d3b1189ca9d3cc3adfd402a29d063e6ff"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
-dependencies = []
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
+
+[[package.dependencies]]
+name = "kotlinx-io-bytestring-jvm"
+group = "org.jetbrains.kotlinx"
+version = "0.6.0"
 
 [[package]]
 name = "kotlinx-serialization-core-jvm"
@@ -485,10 +535,14 @@ version = "1.8.0"
 checksum = "ab5ec8ea48815197c46a7df9f418a62791fe91cda5023b941ce4de872d810cc1"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
-dependencies = []
 
 [package.selection.variants]
 jvm = "jvmApiElements-published"
+
+[[package.dependencies]]
+name = "kotlinx-io-core-jvm"
+group = "org.jetbrains.kotlinx"
+version = "0.6.0"
 
 [[package]]
 name = "kotlinx-serialization-json-jvm"

@@ -96,13 +96,14 @@ fn version_of(result: &ResolutionResult, artifact: &str) -> String {
         .unwrap_or_else(|| panic!("{artifact} is missing from the resolution"))
 }
 
-fn scope_of(result: &ResolutionResult, artifact: &str) -> String {
-    result
+/// The scopes the lockfile would record for the artifact.
+fn scopes_of(result: &ResolutionResult, artifact: &str) -> Vec<String> {
+    let found = result
         .artifacts
         .iter()
         .find(|a| a.artifact == artifact)
-        .map(|a| a.scope.clone())
-        .unwrap_or_else(|| panic!("{artifact} is missing from the resolution"))
+        .unwrap_or_else(|| panic!("{artifact} is missing from the resolution"));
+    kargo_core::lockfile::settled(&found.scope)
 }
 
 const BOTH: &str = "\n[dependencies]\n\
@@ -119,8 +120,8 @@ async fn a_nearer_test_path_does_not_take_an_artifact_off_the_compile_classpath(
     let result = resolve(&server, BOTH).await;
 
     assert_eq!(
-        scope_of(&result, "core"),
-        "compile",
+        scopes_of(&result, "core"),
+        vec!["compile".to_string()],
         "the web starter needs it to run, so a test path reaching it first cannot demote it"
     );
 }
@@ -132,8 +133,8 @@ async fn widening_an_artifact_widens_what_it_brought_with_it() {
     let result = resolve(&server, BOTH).await;
 
     assert_eq!(
-        scope_of(&result, "jcl"),
-        "compile",
+        scopes_of(&result, "jcl"),
+        vec!["compile".to_string()],
         "a subtree is only as broad as the path that placed it, so widening has to reach it"
     );
 }
@@ -145,8 +146,8 @@ async fn an_artifact_only_a_test_path_reaches_stays_test_scoped() {
     let result = resolve(&server, BOTH).await;
 
     assert_eq!(
-        scope_of(&result, "test-starter"),
-        "test",
+        scopes_of(&result, "test-starter"),
+        vec!["test".to_string()],
         "widening must not put every test dependency on the compile classpath"
     );
 }
@@ -176,8 +177,8 @@ async fn the_subtree_replayed_is_the_one_the_chosen_version_declares() {
     let result = resolve(&server, BOTH).await;
 
     assert_eq!(
-        scope_of(&result, "jcl"),
-        "compile",
+        scopes_of(&result, "jcl"),
+        vec!["compile".to_string()],
         "jcl is what core 1.0 depends on, and 1.0 is the version that won"
     );
     assert!(
@@ -186,15 +187,38 @@ async fn the_subtree_replayed_is_the_one_the_chosen_version_declares() {
     );
 }
 
+/// `proc` is declared under `[ksp]` and the web starter depends on it to
+/// compile. Both are true at once, and one scope per package kept whichever
+/// arrived first: either the processor path lost it or the compile classpath
+/// did.
 #[tokio::test]
-async fn a_compile_path_does_not_widen_a_processor_onto_the_compile_classpath() {
+async fn a_processor_the_code_also_compiles_against_keeps_both_scopes() {
     let server = repository().await;
 
     let result = resolve(&server, BOTH).await;
+    let scopes = scopes_of(&result, "proc");
+
+    assert!(
+        scopes.contains(&"ksp".to_string()) && scopes.contains(&"compile".to_string()),
+        "a processor jar the code compiles against belongs on both paths: {scopes:?}"
+    );
+}
+
+/// Nothing widens one scope into another: a processor is on the compile
+/// classpath only because something declared it as a dependency.
+#[tokio::test]
+async fn a_processor_nothing_compiles_against_stays_off_the_compile_classpath() {
+    let server = repository().await;
+    let ksp_only = "
+[ksp]
+proc = \"org.example:proc:1.0\"
+";
+
+    let result = resolve(&server, ksp_only).await;
 
     assert_eq!(
-        scope_of(&result, "proc"),
-        "ksp",
-        "the web starter depends on it too, and a processor jar belongs on no other classpath"
+        scopes_of(&result, "proc"),
+        vec!["ksp".to_string()],
+        "nothing declared it as a dependency, so nothing puts it on a classpath"
     );
 }
