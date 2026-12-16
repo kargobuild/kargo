@@ -217,6 +217,7 @@ mod tests {
         deps: &[(&str, &str, &str)],
     ) -> kargo_core::lockfile::LockedPackage {
         kargo_core::lockfile::LockedPackage {
+            pom_fallback: false,
             name: name.to_string(),
             group: group.to_string(),
             version: version.to_string(),
@@ -258,6 +259,7 @@ mod tests {
         let lockfile = Lockfile {
             targets: Vec::new(),
             package: vec![kargo_core::lockfile::LockedPackage {
+                pom_fallback: false,
                 name: "kotlinx-coroutines-core".to_string(),
                 group: "org.jetbrains.kotlinx".to_string(),
                 version: "1.8.0".to_string(),

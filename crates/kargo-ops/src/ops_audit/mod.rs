@@ -336,6 +336,7 @@ lib = \"com.example:lib:1.0.0\"
         let lockfile = Lockfile {
             targets: Vec::new(),
             package: vec![kargo_core::lockfile::LockedPackage {
+                pom_fallback: false,
                 name: "lib".into(),
                 group: "com.example".into(),
                 version: "1.0.0".into(),
@@ -535,6 +536,7 @@ kotlin = \"2.3.0\"
     #[test]
     fn a_resolved_artifact_is_asked_about_by_coordinate() {
         let artifact = resolver::ResolvedArtifact {
+            pom_fallback: false,
             group: "com.example".into(),
             artifact: "lib".into(),
             version: "1.0.0".into(),

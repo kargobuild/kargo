@@ -7,6 +7,7 @@ fn round_trip_serialize_deserialize() {
     let lockfile = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: "kotlin-stdlib".to_string(),
             group: "org.jetbrains.kotlin".to_string(),
             version: "1.9.0".to_string(),
@@ -54,6 +55,7 @@ fn lockfile_empty_packages_serializes_deserializes() {
 fn generate_sorted_lockfile() {
     let packages = vec![
         ResolvedPackageInfo {
+            pom_fallback: false,
             group: "org.z".to_string(),
             artifact: "z-lib".to_string(),
             version: "1.0".to_string(),
@@ -66,6 +68,7 @@ fn generate_sorted_lockfile() {
             selection: Vec::new(),
         },
         ResolvedPackageInfo {
+            pom_fallback: false,
             group: "org.a".to_string(),
             artifact: "a-lib".to_string(),
             version: "2.0".to_string(),
@@ -93,6 +96,7 @@ fn generate_sorted_lockfile() {
 fn generate_round_trips_through_toml() {
     let lf = Lockfile::generate(
         vec![ResolvedPackageInfo {
+            pom_fallback: false,
             group: "org.example".to_string(),
             artifact: "lib".to_string(),
             version: "1.0".to_string(),
@@ -123,6 +127,7 @@ fn is_up_to_date_check() {
     let lf = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: "lib".to_string(),
             group: "org.example".to_string(),
             version: "1.0".to_string(),
@@ -145,6 +150,7 @@ fn locked_version_lookup() {
     let lf = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: "lib".to_string(),
             group: "org.example".to_string(),
             version: "1.0".to_string(),
@@ -171,6 +177,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
     let lockfile = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: "kotlin-stdlib".into(),
             group: "org.jetbrains.kotlin".into(),
             version: "2.3.0".into(),
@@ -273,6 +280,7 @@ fn serializing_round_trips_through_a_string() {
     let lockfile = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: "lib".into(),
             group: "com.example".into(),
             version: "1.0.0".into(),
@@ -313,6 +321,7 @@ fn a_populated_lockfile_reports_its_package_count() {
         targets: Vec::new(),
         package: vec![
             LockedPackage {
+                pom_fallback: false,
                 name: "a".into(),
                 group: "com.example".into(),
                 version: "1.0.0".into(),
@@ -325,6 +334,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 selection: Vec::new(),
             },
             LockedPackage {
+                pom_fallback: false,
                 name: "b".into(),
                 group: "com.example".into(),
                 version: "1.0.0".into(),
@@ -346,6 +356,7 @@ fn a_populated_lockfile_reports_its_package_count() {
 /// A locked package with the given name and scope, and nothing else filled in.
 fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
     LockedPackage {
+        pom_fallback: false,
         name: name.to_string(),
         group: "com.example".to_string(),
         version: "1.0.0".to_string(),
@@ -599,6 +610,7 @@ fn a_lockfile_that_will_not_parse_is_not_this_check_s_to_refuse() {
 fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
     Lockfile::generate(
         vec![ResolvedPackageInfo {
+            pom_fallback: false,
             group: "org.jetbrains.kotlinx".to_string(),
             artifact: "kotlinx-coroutines-core-jvm".to_string(),
             version: "1.11.0".to_string(),
@@ -759,11 +771,39 @@ fn one_selection_is_written_as_a_table_and_several_as_an_array() {
     );
 }
 
+/// The other half of the same question: a coordinate that publishes no module
+/// metadata chose nothing and never will, so demanding a selection from it
+/// would call every POM-only dependency stale on every build.
+#[test]
+fn a_package_that_fell_back_to_its_pom_marks_the_file() {
+    let fallback = Lockfile {
+        targets: Vec::new(),
+        package: vec![LockedPackage {
+            pom_fallback: true,
+            ..scoped("coroutines-core", Some("compile"))
+        }],
+    };
+    let plain = Lockfile {
+        targets: Vec::new(),
+        package: vec![scoped("coroutines-core", Some("compile"))],
+    };
+
+    assert!(
+        fallback.has_pom_fallback(),
+        "the variant selection this package's POM promised never happened, so the file is not a          record of what a build would compile against"
+    );
+    assert!(
+        !plain.has_pom_fallback(),
+        "while the same package without the mark is a coordinate that publishes no metadata,          which is covered and stays covered"
+    );
+}
+
 #[test]
 fn a_lockfile_with_no_selections_covers_every_target() {
     let lockfile = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: "guava".into(),
             group: "com.google.guava".into(),
             version: "33.0.0-jre".into(),
@@ -830,6 +870,7 @@ const DECLARED: &str = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0";
 
 fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackageInfo {
     ResolvedPackageInfo {
+        pom_fallback: false,
         group: "org.jetbrains.kotlinx".to_string(),
         artifact: artifact.to_string(),
         version: "1.11.0".to_string(),

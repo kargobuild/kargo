@@ -14,6 +14,7 @@ use kargo_resolver::resolver::{ResolutionResult, ResolvedArtifact};
 
 fn node(group: &str, artifact: &str, version: &str) -> ResolvedNode {
     ResolvedNode {
+        pom_fallback: false,
         group: group.into(),
         artifact: artifact.into(),
         version: version.into(),
@@ -54,6 +55,7 @@ fn result(graph: Graph) -> ResolutionResult {
 
 fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
     ResolvedArtifact {
+        pom_fallback: false,
         group: group.into(),
         artifact: name.into(),
         version: version.into(),

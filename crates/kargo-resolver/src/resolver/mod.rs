@@ -65,6 +65,9 @@ pub struct ResolvedArtifact {
     /// What variant selection decided, one entry per declaration this
     /// coordinate answers.
     pub selection: Vec<kargo_core::lockfile::Selection>,
+    /// Whether the module metadata this coordinate's POM promised could not be
+    /// read, so the POM named the artifact instead.
+    pub pom_fallback: bool,
 }
 
 /// A reference to a dependency within a resolved artifact.
@@ -121,6 +124,7 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
     let direct = collect_direct_deps(manifest);
 
     let root = ResolvedNode {
+        pom_fallback: false,
         group: manifest.package.group.clone().unwrap_or_default(),
         artifact: manifest.package.name.clone(),
         version: manifest.package.version.clone(),
@@ -358,6 +362,7 @@ fn build_artifact_list(graph: &Graph) -> Vec<ResolvedArtifact> {
             dependencies: deps,
             targets: node.targets.clone(),
             selection: node.selection.clone(),
+            pom_fallback: node.pom_fallback,
         });
     }
 

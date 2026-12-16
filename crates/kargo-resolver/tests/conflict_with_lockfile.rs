@@ -65,6 +65,7 @@ fn locking(group: &str, artifact: &str, version: &str) -> Lockfile {
     Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
+            pom_fallback: false,
             name: artifact.to_string(),
             group: group.to_string(),
             version: version.to_string(),

@@ -272,6 +272,7 @@ async fn a_lockfile_that_recorded_the_split_is_corrected_rather_than_honoured() 
 
 fn locked(group: &str, artifact: &str, version: &str) -> LockedPackage {
     LockedPackage {
+        pom_fallback: false,
         name: artifact.to_string(),
         group: group.to_string(),
         version: version.to_string(),

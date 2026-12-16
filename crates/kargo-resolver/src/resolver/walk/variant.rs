@@ -276,6 +276,7 @@ impl Walk<'_> {
         let reach = crate::graph::Reach {
             targets: self.narrowed_targets(entry),
             selection: entry.selection.clone(),
+            pom_fallback: self.fell_back_to_the_pom(entry),
         };
         self.graph.merge_reach(node, reach)
     }

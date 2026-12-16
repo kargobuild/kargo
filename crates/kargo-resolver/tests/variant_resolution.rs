@@ -817,6 +817,7 @@ fn as_lockfile(result: &ResolutionResult) -> kargo_core::lockfile::Lockfile {
             .artifacts
             .iter()
             .map(|a| kargo_core::lockfile::ResolvedPackageInfo {
+                pom_fallback: a.pom_fallback,
                 group: a.group.clone(),
                 artifact: a.artifact.clone(),
                 version: a.version.clone(),
@@ -896,6 +897,7 @@ fn two_targets() -> String {
 
 fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
     kargo_core::lockfile::LockedPackage {
+        pom_fallback: false,
         name: name.to_string(),
         group: "com.example".to_string(),
         version: "1.0.0".to_string(),
@@ -1124,6 +1126,28 @@ lib = \"com.example:lib:1.0.0\"
     );
 }
 
+/// A POM that promises a `.module` beside it and a resolution that could not
+/// read one: the POM named the artifact, and the file has to say so, or the
+/// next build cannot tell this from a coordinate that never had a variant to
+/// choose and the fallback becomes permanent.
+#[tokio::test]
+async fn metadata_that_could_not_be_read_is_recorded_as_a_fallback() {
+    let outage = without_metadata().await;
+
+    let result = resolve_with(&outage, DECLARES_LIB, None)
+        .await
+        .expect("the POM is still served");
+
+    assert!(
+        artifact(&result, "lib").pom_fallback,
+        "the POM promised module metadata this resolution never got, which is not the same as a          coordinate that publishes none"
+    );
+    assert!(
+        as_lockfile(&result).has_pom_fallback(),
+        "so the lock it wrote is not current, and the next build asks again"
+    );
+}
+
 #[tokio::test]
 async fn recorded_placements_that_pass_a_target_between_them_fail_rather_than_spinning() {
     let outage = without_metadata().await;
@@ -1168,11 +1192,69 @@ async fn without_mid_metadata() -> MockServer {
     .await;
     serve(&server, "relay-mid", "pom", pom("relay-mid", "1.0.0", true, &[])).await;
     serve(&server, "relay-jvm", "pom", pom("relay-jvm", "1.0.0", true, &[])).await;
+    // Names the hop outright, which is the second reach: it chooses no variant
+    // and the metadata that would have chosen one is what is missing.
+    serve(
+        &server,
+        "mid-holder",
+        "pom",
+        pom("mid-holder", "1.0.0", false, &["relay-mid"]),
+    )
+    .await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
     server
+}
+
+/// A redirect arriving from another declaration says nothing about the
+/// metadata this coordinate's own POM promised, so it must not clear the mark
+/// that says the promise was not kept.
+#[tokio::test]
+async fn a_redirect_from_elsewhere_does_not_clear_a_fallback_mark() {
+    let partial = without_mid_metadata().await;
+    // The keys place the declaration of the coordinate itself first, so the
+    // redirect reaches a node already marked.
+    let both = "
+[dependencies]
+a-mid = \"com.example:relay-mid:1.0.0\"
+z-relay = \"com.example:relay:1.0.0\"
+";
+
+    let result = resolve_with(&partial, both, None)
+        .await
+        .expect("the POMs are still served");
+
+    assert!(
+        artifact(&result, "relay-mid").pom_fallback,
+        "this coordinate's own metadata is what could not be read, and another declaration          pointing here does not make that false"
+    );
+}
+
+/// The redirect reaches the coordinate first and chose a variant at the module
+/// that redirected, so it is no evidence about this coordinate's own metadata.
+/// A later path that took the POM instead is, and a reach carrying no selection
+/// used to say nothing at all.
+#[tokio::test]
+async fn a_pom_reach_after_a_redirect_still_marks_the_fallback() {
+    let partial = without_mid_metadata().await;
+    // The keys place the redirect first, so the POM reach arrives at a node
+    // already created without the mark.
+    let both = "
+[dependencies]
+a-relay = \"com.example:relay:1.0.0\"
+z-holder = \"com.example:mid-holder:1.0.0\"
+";
+
+    let result = resolve_with(&partial, both, None)
+        .await
+        .expect("the POMs are still served");
+
+    assert!(
+        artifact(&result, "relay-mid").pom_fallback,
+        "a path that named this coordinate from a POM got no variant, and the metadata that          would have chosen one is still unread"
+    );
 }
 
 #[tokio::test]

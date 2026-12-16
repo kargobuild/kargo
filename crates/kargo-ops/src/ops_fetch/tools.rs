@@ -156,6 +156,7 @@ pub(crate) fn recorded(record: &Recording<'_>) -> miette::Result<Vec<ResolvedPac
             }
 
             Ok(ResolvedPackageInfo {
+                pom_fallback: false,
                 scope: Some(TOOL_SCOPE.to_string()),
                 checksum: cached
                     .map(|(_, digest)| digest)
@@ -273,6 +274,7 @@ mod tests {
             artifacts: artifacts
                 .iter()
                 .map(|name| kargo_resolver::resolver::ResolvedArtifact {
+                    pom_fallback: false,
                     group: "com.example".into(),
                     artifact: (*name).into(),
                     version: "1.0.0".into(),
@@ -419,6 +421,7 @@ mod tests {
         Lockfile {
             targets: Vec::new(),
             package: vec![LockedPackage {
+                pom_fallback: false,
                 name: JUNIT_PLATFORM_STANDALONE.into(),
                 group: JUNIT_PLATFORM_GROUP.into(),
                 version: JUNIT_PLATFORM_VERSION.into(),
