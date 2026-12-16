@@ -103,6 +103,29 @@ check after that is automatic.
 | `scope` | string | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. |
 | `targets` | list | Targets whose graph includes this package. Absent means all of them. |
 | `packaging` | string | What the package publishes, when that is not a jar: `aar` for an Android library. |
+| `pom-fallback` | bool | Set when the module metadata this package's POM promised could not be read, so the POM named the artifact. Absent means it was not needed or was read. See [`pom-fallback`](#pom-fallback). |
+
+### `pom-fallback`
+
+Written only when the module metadata a package's POM promised could not be
+read, so the POM named the artifact instead:
+
+```toml
+[[package]]
+name = "ktor-client-core"
+group = "io.ktor"
+version = "3.0.0"
+pom-fallback = true
+```
+
+The build goes ahead — the POM is enough to compile against — but the lockfile
+says the variant selection it describes never happened, so the next build asks
+again rather than treating an outage as the answer. One marked package makes the
+whole file stale, dependency or declaration alike: a library two levels down
+falls back the same way, and nothing else in the file asks after it.
+
+A coordinate that publishes no module metadata at all never carries the mark:
+there was nothing to select, and nothing to ask again for.
 
 ### `[package.selection]`
 
@@ -167,28 +190,6 @@ sent that target, which is why they are not merged into one table.
 
 The section is absent for everything a POM named by itself, which on Maven
 Central is still most things.
-
-### `pom-fallback`
-
-Written only when the module metadata a package's POM promised could not be
-read, so the POM named the artifact instead:
-
-```toml
-[[package]]
-name = "ktor-client-core"
-group = "io.ktor"
-version = "3.0.0"
-pom-fallback = true
-```
-
-The build goes ahead — the POM is enough to compile against — but the lockfile
-says the variant selection it describes never happened, so the next build asks
-again rather than treating an outage as the answer. One marked package makes the
-whole file stale, dependency or declaration alike: a library two levels down
-falls back the same way, and nothing else in the file asks after it.
-
-A coordinate that publishes no module metadata at all never carries the mark:
-there was nothing to select, and nothing to ask again for.
 
 ### `[[package.dependencies]]`
 
