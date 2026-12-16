@@ -139,6 +139,14 @@ impl Graph {
                     grew = true;
                 }
                 Some(recorded) => {
+                    // A node that answers its own coordinate and a redirect
+                    // answers two declarations, and the file holds one. It has
+                    // to be the redirect: this coordinate answers for itself
+                    // whether or not anything says so, and nothing else in the
+                    // file can answer for the declaration that pointed here.
+                    if recorded.from.is_none() {
+                        recorded.from = reached_as.from;
+                    }
                     for (target, variant) in reached_as.variants {
                         grew |= recorded.variants.insert(target, variant).is_none();
                     }

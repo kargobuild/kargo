@@ -589,6 +589,34 @@ jvmonly = \"com.example:jvmonly:1.0.0\"
     );
 }
 
+/// Recording the variant of a placement that stayed made that placement the
+/// first writer of the node's selection, and a redirect arriving afterwards
+/// merges only variant names. The declaration that pointed here would be lost,
+/// and nothing in the file would answer for it -- which reads as a stale lock
+/// and resolves the graph again on every build.
+#[tokio::test]
+async fn a_redirect_into_a_coordinate_already_placed_keeps_its_declaration() {
+    let server = repository().await;
+    // The keys order the direct dependencies, so the redirect's target is
+    // placed before the declaration that points at it.
+    let both = "
+[dependencies]
+a-target = \"com.example:lib-jvm:1.0.0\"
+z-redirects = \"com.example:lib:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+
+    assert_eq!(
+        artifact(&result, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.from.as_deref()),
+        Some("com.example:lib:1.0.0"),
+        "the coordinate answers two declarations and the file holds one, so it has to be the          one nothing else in the file can answer for"
+    );
+}
+
 #[tokio::test]
 async fn a_target_only_dependency_is_resolved_for_that_target_alone() {
     let server = repository().await;
