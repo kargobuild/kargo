@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use kargo_maven::cache::LocalCache;
-use kargo_util::errors::KargoError;
+use kargo_util::errors::{Integrity, KargoError};
 use kargo_util::ui;
 
 use kargo_maven::repository::Repository;
@@ -28,8 +28,9 @@ use super::{
 /// # Errors
 ///
 /// `KargoError::Network` if a jar is missing from the cache and cannot be
-/// downloaded, and `KargoError::Io` if the release archive cannot be unpacked
-/// into the cache.
+/// downloaded, `Integrity::Release` if the KSP2 archive is not the one its
+/// release publishes, and `KargoError::Io` if the release archive cannot be
+/// unpacked into the cache.
 pub async fn ensure_ksp_toolchain(
     cache: &LocalCache,
     repos: &[Repository],
@@ -155,7 +156,7 @@ async fn from_github(cache: &LocalCache, ksp_version: &str) -> miette::Result<Op
     }
 
     ui::status("Downloading", &format!("KSP {ksp_version} from GitHub"));
-    let Some(archive) = download(ksp_version).await? else {
+    let Some(archive) = download(&GITHUB, ksp_version).await? else {
         return Ok(None);
     };
 
@@ -178,29 +179,110 @@ fn cached(cache: &LocalCache, ksp_version: &str) -> Option<Jars> {
     })
 }
 
-async fn download(ksp_version: &str) -> miette::Result<Option<Vec<u8>>> {
-    let url = format!("https://github.com/google/ksp/releases/download/{ksp_version}/artifacts.zip");
+/// Where a KSP release is read from. GitHub serves the metadata and the asset
+/// from different hosts, which is what gives the digest below its worth: the
+/// two answers have to agree, and only one of them carries the bytes.
+struct Hosts<'a> {
+    api: &'a str,
+    assets: &'a str,
+}
+
+const GITHUB: Hosts<'static> = Hosts {
+    api: "https://api.github.com",
+    assets: "https://github.com",
+};
+
+const ARCHIVE: &str = "artifacts.zip";
+
+// GitHub is no Maven repository, but the fetch wants everything the Maven path
+// already has -- retries, `Retry-After`, a rate limit reported as one, and a
+// progress bar for 170-odd megabytes -- and asking anonymously is a repository
+// with no credentials.
+fn anonymously(url: &str) -> Repository {
+    Repository::from_entry("github", &kargo_core::manifest::RepositoryEntry::Url(url.to_string()))
+}
+
+async fn download(hosts: &Hosts<'_>, ksp_version: &str) -> miette::Result<Option<Vec<u8>>> {
     if kargo_util::net::offline() {
         return Err(kargo_util::net::refuse(&format!("KSP {ksp_version}"), "the KSP jar cache").into());
     }
 
     let client = kargo_maven::download::build_client()?;
-    let resp = client.get(&url).send().await.map_err(|e| KargoError::Network {
-        message: format!("failed to download KSP artifacts: {e}"),
-    })?;
+    let github = anonymously(hosts.assets);
+    let url = format!("{}/google/ksp/releases/download/{ksp_version}/{ARCHIVE}", hosts.assets);
+    let label = format!("KSP {ksp_version}");
 
-    if !resp.status().is_success() {
+    // A 404 is a version nobody published, which a manifest is free to name.
+    let Some(bytes) = kargo_maven::download::artifact(&client, &github, &url, &label).await? else {
+        ui::status_warn("Warning", &format!("KSP {ksp_version} is not published on GitHub"));
+        return Ok(None);
+    };
+
+    let Some(expected) = published_digest(&client, &github, hosts, ksp_version).await? else {
         ui::status_warn(
             "Warning",
-            &format!("KSP {ksp_version} not found on GitHub (HTTP {})", resp.status()),
+            &format!("KSP {ksp_version}: GitHub published no digest to check the archive against"),
         );
-        return Ok(None);
+        return Ok(Some(bytes));
+    };
+
+    let actual = kargo_util::hash::sha256_bytes(&bytes);
+    if actual != expected {
+        return Err(Integrity::Release {
+            message: format!(
+                "The KSP {ksp_version} archive is not the one the release publishes.\n  \
+                 expected: {expected}\n  \
+                 received: {actual}\n  \
+                 from:     {url}"
+            ),
+        }
+        .into());
     }
 
-    let bytes = resp.bytes().await.map_err(|e| KargoError::Network {
-        message: format!("failed to read the KSP archive: {e}"),
+    Ok(Some(bytes))
+}
+
+// What the release says its own asset hashes to, which is the only record of
+// these bytes there is: the version comes from the manifest, so Kargo cannot
+// carry a digest for it, and a GitHub release has no sidecar beside the file
+// the way a Maven repository does.
+//
+// `Ok(None)` is metadata that was read and carries no digest for the archive,
+// which leaves it unchecked -- the same call `checksum::verify` makes for a
+// repository that publishes no sidecar. Metadata that is absent, unreachable or
+// unparseable is an error instead: a check that disappears when the request
+// behind it fails is one nobody can rely on, and these jars go into a store
+// that is read by path afterwards and never hashed again.
+async fn published_digest(
+    client: &reqwest::Client,
+    repo: &Repository,
+    hosts: &Hosts<'_>,
+    ksp_version: &str,
+) -> miette::Result<Option<String>> {
+    let url = format!("{}/repos/google/ksp/releases/tags/{ksp_version}", hosts.api);
+    let Some(body) = kargo_maven::download::text(client, repo, &url).await? else {
+        return Err(KargoError::Network {
+            message: format!("The KSP {ksp_version} archive downloaded, but its release metadata is not at {url}"),
+        }
+        .into());
+    };
+    let release: serde_json::Value = serde_json::from_str(&body).map_err(|e| KargoError::Network {
+        message: format!("The KSP release metadata at {url} did not parse: {e}"),
     })?;
-    Ok(Some(bytes.to_vec()))
+
+    Ok(archive_digest(&release))
+}
+
+fn archive_digest(release: &serde_json::Value) -> Option<String> {
+    release
+        .get("assets")?
+        .as_array()?
+        .iter()
+        .find(|asset| asset.get("name").and_then(serde_json::Value::as_str) == Some(ARCHIVE))?
+        .get("digest")?
+        .as_str()?
+        .strip_prefix("sha256:")
+        .map(str::to_owned)
 }
 
 impl Release {
@@ -314,6 +396,9 @@ fn write_pom(cache: &LocalCache, ksp_version: &str, pom: &[u8]) {
 mod tests {
     use std::io::Write;
     use std::path::Path;
+
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
@@ -495,6 +580,211 @@ mod tests {
             resolve_ksp2_coroutines_version(&cache, VERSION).await,
             INTELLIJ_COROUTINES_DEFAULT_VERSION,
             "a release that shipped no POM still has to resolve to something that works"
+        );
+    }
+
+    /// Both hosts on one mock: GitHub answers for the metadata and the asset
+    /// from two of them, and a test only needs the paths to differ.
+    async fn serving(archive: &[u8], assets_json: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/google/ksp/releases/download/{VERSION}/artifacts.zip")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive.to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/google/ksp/releases/tags/{VERSION}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(assets_json.to_string()))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn published(digest: &str) -> String {
+        format!(r#"{{"assets":[{{"name":"artifacts.zip","digest":"sha256:{digest}"}}]}}"#)
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_is_not_the_published_one_is_refused() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let server = serving(&archive, &published(&"0".repeat(64))).await;
+        let uri = server.uri();
+
+        let err = download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect_err("bytes the release does not vouch for are not bytes to unzip into the store");
+
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("kargo::release_asset"),
+            "a release that served something else is not a connection to diagnose: {rendered}"
+        );
+        assert!(
+            rendered.contains(&kargo_util::hash::sha256_bytes(&archive)),
+            "and the message names what arrived as well as what was expected: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_archive_matching_the_published_digest_is_taken() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let digest = kargo_util::hash::sha256_bytes(&archive);
+        let server = serving(&archive, &published(&digest)).await;
+        let uri = server.uri();
+
+        let got = download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect("the archive is the published one")
+        .expect("so it is returned");
+
+        assert_eq!(got, archive, "the checked bytes are the ones installed");
+    }
+
+    #[tokio::test]
+    async fn metadata_that_cannot_be_read_is_not_an_absent_digest() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/google/ksp/releases/download/{VERSION}/artifacts.zip")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/google/ksp/releases/tags/{VERSION}")))
+            .respond_with(ResponseTemplate::new(503).insert_header("retry-after", "0"))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+
+        download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect_err("a check that disappears when its own request fails is one nobody can rely on");
+    }
+
+    #[tokio::test]
+    async fn metadata_that_is_not_json_is_not_an_absent_digest() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let server = serving(&archive, "<html>not the API you were looking for</html>").await;
+        let uri = server.uri();
+
+        let err = download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect_err("metadata this cannot read is not metadata saying there is nothing to check");
+
+        assert!(
+            format!("{err:?}").contains("did not parse"),
+            "and it has to say that is what happened: {err:?}"
+        );
+    }
+
+    /// GitHub computes these itself, so metadata without one is unexpected
+    /// rather than impossible -- and the call it is reached through is rate
+    /// limited per address. Unchecked beats refusing to build.
+    #[tokio::test]
+    async fn a_release_that_publishes_no_digest_leaves_the_archive_unchecked() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+
+        for metadata in [
+            r#"{"assets":[{"name":"artifacts.zip"}]}"#,
+            r#"{"assets":[]}"#,
+            r#"{"assets":[{"name":"artifacts.zip","digest":"md5:900150983cd24fb0d6963f7d28e17f72"}]}"#,
+        ] {
+            let server = serving(&archive, metadata).await;
+            let uri = server.uri();
+
+            let got = download(
+                &Hosts {
+                    api: &uri,
+                    assets: &uri,
+                },
+                VERSION,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("nothing to check against is not a failure, for {metadata}: {e}"))
+            .expect("and the archive still arrives");
+
+            assert_eq!(got, archive, "unchanged by a check that could not run: {metadata}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_archive_whose_release_has_no_metadata_is_refused() {
+        let archive = archive(&[("whatever".to_string(), "bytes")]);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/google/ksp/releases/download/{VERSION}/artifacts.zip")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/google/ksp/releases/tags/{VERSION}")))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+
+        let err = download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect_err("an archive whose release says nothing about it is not one to install");
+
+        assert!(
+            format!("{err:?}").contains("not at"),
+            "a release serving the asset but no metadata is a broken assumption, not a release              that published no digest: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_version_nobody_published_is_no_toolchain_rather_than_a_failure() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+
+        let got = download(
+            &Hosts {
+                api: &uri,
+                assets: &uri,
+            },
+            VERSION,
+        )
+        .await
+        .expect("a manifest is free to name a version that does not exist");
+
+        assert!(
+            got.is_none(),
+            "which leaves the caller without a KSP toolchain rather than with a failed build"
         );
     }
 
