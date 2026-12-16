@@ -103,36 +103,7 @@ check after that is automatic.
 | `scope` | string | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. |
 | `targets` | list | Targets whose graph includes this package. Absent means all of them. |
 | `packaging` | string | What the package publishes, when that is not a jar: `aar` for an Android library. |
-| `pom-fallback` | bool | Present when Kargo could not read the package's Gradle module metadata and used its POM instead. See [`pom-fallback`](#pom-fallback). |
-
-### `pom-fallback`
-
-```toml
-[[package]]
-name = "ktor-client-core"
-group = "io.ktor"
-version = "3.0.0"
-pom-fallback = true
-```
-
-A multiplatform library publishes Gradle module metadata beside its POM, saying
-which artifact belongs to which platform. This line means Kargo could not read
-that file for this package and used the POM instead, which offers one artifact
-to every platform.
-
-Your build still works — the POM is enough to compile against — but Kargo stops
-treating the lockfile as current, because the per-platform choice it should
-record was never made. The next build resolves again and asks for the file once
-more, and when the repository answers, the line goes away.
-
-One of these makes the whole lockfile out of date, not only the package it sits
-on: any dependency can be the one that got the plain POM.
-
-It usually means a repository was briefly unreachable, and the next build clears
-it. If it comes back every time, see
-[Troubleshooting](../guide/troubleshooting.md). Libraries that publish no module
-metadata at all — most of Maven Central — never get this line, because there is
-no per-platform choice to make for them.
+| `pom-fallback` | bool | Present when Kargo could not read the package's Gradle module metadata and used its POM, which names one artifact for every platform. The next build retries it. |
 
 ### `[package.selection]`
 
@@ -172,9 +143,8 @@ jvm = "jvmApiElements-published"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
 
-Rarely, two of your dependencies resolve to the same artifact through
-different variants. The section then repeats, once for each dependency that led
-here, so each keeps the platforms it brought:
+Rarely, two dependencies resolve to the same artifact through different
+variants. The section then repeats, one entry per dependency:
 
 ```toml
 [[package.selection]]
@@ -189,9 +159,6 @@ from = "io.ktor:ktor-client-cio:3.0.0"
 [package.selection.variants]
 ios-arm64 = "iosArm64ApiElements-published"
 ```
-
-Each entry keeps its own platforms, because the variant one dependency chose
-says nothing about where another dependency sent the same platform.
 
 The section is absent for everything a POM named by itself, which on Maven
 Central is still most things.
