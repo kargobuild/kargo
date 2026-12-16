@@ -183,9 +183,12 @@ pom-fallback = true
 
 The build goes ahead — the POM is enough to compile against — but the lockfile
 says the variant selection it describes never happened, so the next build asks
-again rather than treating an outage as the answer. A coordinate that publishes
-no module metadata at all never carries it: there was nothing to select, and
-nothing to ask again for.
+again rather than treating an outage as the answer. One marked package makes the
+whole file stale, dependency or declaration alike: a library two levels down
+falls back the same way, and nothing else in the file asks after it.
+
+A coordinate that publishes no module metadata at all never carries the mark:
+there was nothing to select, and nothing to ask again for.
 
 ### `[[package.dependencies]]`
 

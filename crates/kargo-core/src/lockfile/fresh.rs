@@ -64,16 +64,19 @@ impl Lockfile {
             .all(|(coordinate, targets)| self.covers_declaration(coordinate, targets))
     }
 
-    fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
-        // Variant selection never happened for it, however current its version
-        // looks. Treating it as covered is what made an outage permanent.
-        if self
-            .dependencies()
-            .any(|pkg| pkg.pom_fallback && pkg.answers(coordinate))
-        {
-            return false;
-        }
+    /// Whether anything here resolved from its POM because the module metadata
+    /// that POM promised could not be read.
+    ///
+    /// Asked of the whole file rather than per declaration: a transitive
+    /// package falls back the same way, and nothing asks about a coordinate the
+    /// manifest never named. Variant selection never happened for it however
+    /// current its version looks, and treating that as covered is what made an
+    /// outage permanent.
+    pub fn has_pom_fallback(&self) -> bool {
+        self.dependencies().any(|pkg| pkg.pom_fallback)
+    }
 
+    fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
         let mut covered: BTreeSet<&str> = BTreeSet::new();
         for pkg in self.dependencies() {
             if let Some(selection) = pkg.selection_for(coordinate) {

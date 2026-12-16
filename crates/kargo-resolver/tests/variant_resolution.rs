@@ -1143,7 +1143,7 @@ async fn metadata_that_could_not_be_read_is_recorded_as_a_fallback() {
         "the POM promised module metadata this resolution never got, which is not the same as a          coordinate that publishes none"
     );
     assert!(
-        !as_lockfile(&result).covers_declarations(&[("com.example:lib:1.0.0".to_string(), vec!["jvm".to_string()])]),
+        as_lockfile(&result).has_pom_fallback(),
         "so the lock it wrote is not current, and the next build asks again"
     );
 }
@@ -1197,6 +1197,30 @@ async fn without_mid_metadata() -> MockServer {
         .mount(&server)
         .await;
     server
+}
+
+/// A redirect arriving from another declaration says nothing about the
+/// metadata this coordinate's own POM promised, so it must not clear the mark
+/// that says the promise was not kept.
+#[tokio::test]
+async fn a_redirect_from_elsewhere_does_not_clear_a_fallback_mark() {
+    let partial = without_mid_metadata().await;
+    // The keys place the declaration of the coordinate itself first, so the
+    // redirect reaches a node already marked.
+    let both = "
+[dependencies]
+a-mid = \"com.example:relay-mid:1.0.0\"
+z-relay = \"com.example:relay:1.0.0\"
+";
+
+    let result = resolve_with(&partial, both, None)
+        .await
+        .expect("the POMs are still served");
+
+    assert!(
+        artifact(&result, "relay-mid").pom_fallback,
+        "this coordinate's own metadata is what could not be read, and another declaration          pointing here does not make that false"
+    );
 }
 
 #[tokio::test]

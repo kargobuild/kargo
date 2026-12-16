@@ -98,6 +98,11 @@ fn covers_the_build(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile
     if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
         return false;
     }
+    // Asked of the file rather than of a declaration: a transitive package
+    // falls back to its POM the same way, and the manifest never named it.
+    if lockfile.has_pom_fallback() {
+        return false;
+    }
 
     // An accurate lockfile is still not enough: the build compiles against
     // the JARs themselves, so one missing from the cache means resolving

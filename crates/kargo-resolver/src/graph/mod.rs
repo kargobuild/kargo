@@ -165,9 +165,13 @@ impl Graph {
         let node = &mut self.graph[idx];
         let mut grew = false;
         if let Some(reached_as) = reach.selection {
-            // Something chose for this coordinate after all, so what an earlier
-            // path could not read is no longer what the file rests on.
-            node.pom_fallback = false;
+            // Only a choice made here answers for this coordinate's own
+            // metadata: a redirect from another declaration says nothing about
+            // the `.module` this one's POM promised and nobody could read.
+            let own = node.to_string();
+            if reached_as.from.as_ref().is_none_or(|from| from == &own) {
+                node.pom_fallback = false;
+            }
             grew |= answer(&mut node.selection, reached_as);
         }
 

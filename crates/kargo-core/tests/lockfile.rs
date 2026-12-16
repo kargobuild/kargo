@@ -775,8 +775,7 @@ fn one_selection_is_written_as_a_table_and_several_as_an_array() {
 /// metadata chose nothing and never will, so demanding a selection from it
 /// would call every POM-only dependency stale on every build.
 #[test]
-fn a_package_that_fell_back_to_its_pom_is_not_current() {
-    let declared = "com.example:coroutines-core:1.0.0".to_string();
+fn a_package_that_fell_back_to_its_pom_marks_the_file() {
     let fallback = Lockfile {
         targets: Vec::new(),
         package: vec![LockedPackage {
@@ -790,11 +789,11 @@ fn a_package_that_fell_back_to_its_pom_is_not_current() {
     };
 
     assert!(
-        !fallback.covers_declarations(&[(declared.clone(), vec!["jvm".to_string()])]),
+        fallback.has_pom_fallback(),
         "the variant selection this package's POM promised never happened, so the file is not a          record of what a build would compile against"
     );
     assert!(
-        plain.covers_declarations(&[(declared, vec!["jvm".to_string()])]),
+        !plain.has_pom_fallback(),
         "while the same package without the mark is a coordinate that publishes no metadata,          which is covered and stays covered"
     );
 }
