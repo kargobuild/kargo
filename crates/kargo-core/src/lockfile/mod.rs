@@ -68,13 +68,21 @@ pub struct LockedPackage {
     /// What it publishes. Omitted for a jar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packaging: Option<String>,
-    /// What variant selection decided, where it is what named this
-    /// coordinate.
+    /// What variant selection decided, one entry per declaration this
+    /// coordinate answers.
     ///
-    /// Absent for everything a POM named by itself, which is almost
-    /// everything.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selection: Option<Selection>,
+    /// Empty for everything a POM named by itself, which is almost everything.
+    /// More than one entry when two declarations' variants name this same
+    /// artifact: each keeps its own targets, because the variant one
+    /// declaration chose for a target says nothing about where another
+    /// declaration sent it.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "compat::selections",
+        serialize_with = "compat::selection_list"
+    )]
+    pub selection: Vec<Selection>,
     /// What this package pulled in, recorded so the graph can be rebuilt
     /// from the lockfile without reaching a repository.
     #[serde(default)]
@@ -89,20 +97,13 @@ pub struct LockedPackage {
 /// recognise what the manifest asked for, and the variant each target took.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Selection {
-    /// Every `group:artifact:version` whose declaration this coordinate
-    /// answers because a variant pointed here. Empty for a module selected
-    /// where it stands, which is the common case and needs no entry: a package
-    /// always answers its own coordinate, and repeating it here would say
-    /// nothing.
-    ///
-    /// More than one when two declarations' variants name the same artifact.
-    /// Keeping one of those made the others unanswered, which reads as a stale
-    /// lockfile and resolves the graph again on every build.
-    ///
-    /// A resolver path carries at most one, being one path; the list is what
-    /// the file holds after every path that reached the coordinate.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub from: Vec<String>,
+    /// The `group:artifact:version` whose declaration this answers, when a
+    /// variant pointed here. Absent means this package's own coordinate, which
+    /// is the common case: a module that publishes a usable variant without an
+    /// `available-at` is selected where it stands, and repeating its coordinate
+    /// here would say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// The variant each target chose, by target name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variants: BTreeMap<String, String>,
@@ -134,9 +135,7 @@ impl LockedPackage {
     /// variant pointed here from.
     pub fn declarations(&self) -> Vec<String> {
         let mut answered = vec![self.coordinate()];
-        if let Some(selection) = self.selection.as_ref() {
-            answered.extend(selection.from.iter().cloned());
-        }
+        answered.extend(self.selection.iter().filter_map(|s| s.from.clone()));
         answered.dedup();
         answered
     }
@@ -148,10 +147,10 @@ impl LockedPackage {
     /// that is not the same question as [`answers`](LockedPackage::answers): a
     /// coordinate can also be reached by a path that chose no variant at all.
     pub fn selection_for(&self, coordinate: &str) -> Option<&Selection> {
-        let selection = self.selection.as_ref()?;
-        let answered = selection.from.iter().any(|from| from == coordinate)
-            || (selection.from.is_empty() && self.coordinate() == coordinate);
-        answered.then_some(selection)
+        self.selection.iter().find(|selection| match selection.from.as_deref() {
+            Some(from) => from == coordinate,
+            None => self.coordinate() == coordinate,
+        })
     }
 
     /// Whether this entry answers `coordinate`, as itself or as what a variant
@@ -392,8 +391,8 @@ pub struct ResolvedPackageInfo {
     pub targets: Vec<String>,
     /// What it publishes.
     pub packaging: Option<String>,
-    /// What variant selection decided, where it named the coordinate.
-    pub selection: Option<Selection>,
+    /// What variant selection decided, one entry per declaration answered.
+    pub selection: Vec<Selection>,
     /// Dependencies as `(group, artifact, version)` tuples.
     pub dependencies: Vec<(String, String, String)>,
 }

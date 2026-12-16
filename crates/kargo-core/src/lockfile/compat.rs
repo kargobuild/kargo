@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The Kargo that writes a `Kargo.lock`, recorded in it as `kargo-version`.
 ///
@@ -133,4 +133,48 @@ fn written_by(text: &str) -> Option<Version> {
 
     let written: Written = toml::from_str(text).ok()?;
     Version::parse(&written.kargo_version?).ok()
+}
+
+/// Reads `[package.selection]` whether it is one table or an array of them.
+///
+/// A package answers one declaration in all but the rarest graph, and the file
+/// has said so with a single table since the field existed. Writing an array
+/// for the one case would make every lockfile in the world unreadable to the
+/// Kargo that wrote it, for a shape only two declarations naming one artifact
+/// ever need.
+///
+/// # Errors
+///
+/// Whatever the deserializer reports for a value that is neither.
+pub fn selections<'de, D>(deserializer: D) -> Result<Vec<super::Selection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(Box<super::Selection>),
+        Many(Vec<super::Selection>),
+    }
+
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(selection) => vec![*selection],
+        OneOrMany::Many(selections) => selections,
+    })
+}
+
+/// Writes one selection as a table and several as an array of them, which is
+/// what [`selections`] reads back.
+///
+/// # Errors
+///
+/// Whatever the serializer reports.
+pub fn selection_list<S>(selections: &[super::Selection], serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    match selections {
+        [only] => only.serialize(serializer),
+        many => many.serialize(serializer),
+    }
 }

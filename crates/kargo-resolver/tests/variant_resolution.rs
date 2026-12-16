@@ -419,7 +419,7 @@ async fn the_lockfile_records_which_variant_named_the_coordinate() {
     assert_eq!(
         artifact(&result, "lib-jvm")
             .selection
-            .as_ref()
+            .first()
             .and_then(|s| s.variants.get("jvm"))
             .map(String::as_str),
         Some("jvmApiElements-published"),
@@ -429,7 +429,7 @@ async fn the_lockfile_records_which_variant_named_the_coordinate() {
     assert_eq!(
         artifact(&result, "leaf")
             .selection
-            .as_ref()
+            .first()
             .and_then(|s| s.variants.get("jvm"))
             .map(String::as_str),
         Some("jvmApiElements-published"),
@@ -514,7 +514,7 @@ async fn a_pom_that_claims_no_module_metadata_resolves_from_the_pom() {
     let result = resolve(&server, declares_plain).await.expect("every file is served");
 
     assert!(
-        artifact(&result, "plain").selection.is_none(),
+        artifact(&result, "plain").selection.is_empty(),
         "`plain` publishes a `.module` file but its POM carries no marker, so resolution never \
          asks for it -- the same promise Gradle reads, and what keeps a POM-only graph to one \
          request per coordinate"
@@ -621,7 +621,7 @@ jvmonly = \"com.example:jvmonly:1.0.0\"
     let result = resolve(&server, declares).await.expect("every file is served");
     let selection = artifact(&result, "jvmonly")
         .selection
-        .as_ref()
+        .first()
         .expect("a placement that stayed still chose a variant to stay as");
 
     assert_eq!(
@@ -630,8 +630,7 @@ jvmonly = \"com.example:jvmonly:1.0.0\"
         "the variant the JVM chose is what the module was consulted for"
     );
     assert_eq!(
-        selection.from,
-        Vec::<String>::new(),
+        selection.from, None,
         "and it answers its own declaration, which the file says by not saying otherwise"
     );
 }
@@ -654,13 +653,12 @@ z-redirects = \"com.example:lib:1.0.0\"
 
     let result = resolve(&server, both).await.expect("every file is served");
 
-    assert_eq!(
+    assert!(
         artifact(&result, "lib-jvm")
             .selection
-            .as_ref()
-            .map(|s| s.from.clone()),
-        Some(vec!["com.example:lib:1.0.0".to_string()]),
-        "the coordinate answers two declarations and the file holds one, so it has to be the          one nothing else in the file can answer for"
+            .iter()
+            .any(|s| s.from.as_deref() == Some("com.example:lib:1.0.0")),
+        "the coordinate answers two declarations, and nothing else in the file can answer for          the one that pointed here"
     );
 }
 
@@ -682,8 +680,9 @@ z-holder = \"com.example:holder:1.0.0\"
     let result = resolve(&server, both).await.expect("every file is served");
     let selection = artifact(&result, "split-jvm")
         .selection
-        .as_ref()
-        .expect("the redirect recorded one");
+        .iter()
+        .find(|s| s.from.as_deref() == Some("com.example:split:1.0.0"))
+        .expect("the redirect recorded one of its own");
 
     assert_eq!(
         selection.variants.get("jvm").map(String::as_str),
@@ -691,8 +690,8 @@ z-holder = \"com.example:holder:1.0.0\"
         "the variant that chose this coordinate is the redirect's; the one published here only          confirms where the chain ended, and recording it against the redirect's declaration          would name a variant that declaration never offered"
     );
     assert_eq!(
-        selection.from,
-        vec!["com.example:split:1.0.0".to_string()],
+        selection.from.as_deref(),
+        Some("com.example:split:1.0.0"),
         "and the declaration nothing else in the file can answer for is still the one kept"
     );
 }
@@ -744,9 +743,9 @@ split-too = \"com.example:split-too:1.0.0\"
     assert_eq!(
         artifact(&result, "split-jvm")
             .selection
-            .as_ref()
-            .map(|s| s.from.clone())
-            .unwrap_or_default(),
+            .iter()
+            .filter_map(|s| s.from.clone())
+            .collect::<Vec<_>>(),
         vec![
             "com.example:split-too:1.0.0".to_string(),
             "com.example:split:1.0.0".to_string()
@@ -905,10 +904,10 @@ fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
         scope: Some("compile".to_string()),
         targets: vec![],
         packaging: None,
-        selection: Some(kargo_core::lockfile::Selection {
-            from: vec![from.to_string()],
+        selection: vec![kargo_core::lockfile::Selection {
+            from: Some(from.to_string()),
             variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
-        }),
+        }],
         dependencies: vec![],
     }
 }
@@ -926,9 +925,9 @@ async fn unreachable_metadata_replays_the_placement_the_lockfile_recorded() {
     assert_eq!(
         artifact(&again, "lib-jvm")
             .selection
-            .as_ref()
-            .map(|s| s.from.clone()),
-        Some(vec!["com.example:lib:1.0.0".to_string()]),
+            .first()
+            .and_then(|s| s.from.as_deref()),
+        Some("com.example:lib:1.0.0"),
         "a lockfile exists to make resolution reproducible, so metadata that cannot be reached          must not quietly rewrite the coordinate a declaration resolved to"
     );
     assert!(
@@ -985,9 +984,9 @@ async fn rebuilding_the_lockfile_keeps_a_selection_it_cannot_re_derive() {
     assert_eq!(
         artifact(&again, "lib-jvm")
             .selection
-            .as_ref()
-            .map(|s| s.from.clone()),
-        Some(vec!["com.example:lib:1.0.0".to_string()]),
+            .first()
+            .and_then(|s| s.from.as_deref()),
+        Some("com.example:lib:1.0.0"),
         "`kargo lock` re-settles every version, which is its job, but rewriting which platform          artifact a declaration resolved to is not -- least of all because a `.module` could          not be read"
     );
 }
@@ -1039,8 +1038,11 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
          answers for that target rather than for the whole declaration"
     );
     assert_eq!(
-        artifact(&again, "lib-jvm").selection.as_ref().map(|s| s.from.clone()),
-        Some(vec!["com.example:lib:1.0.0".to_string()]),
+        artifact(&again, "lib-jvm")
+            .selection
+            .first()
+            .and_then(|s| s.from.as_deref()),
+        Some("com.example:lib:1.0.0"),
         "while the target that was recorded keeps the placement the file holds"
     );
 }
@@ -1055,10 +1057,10 @@ async fn unreachable_metadata_keeps_a_variant_chosen_at_the_coordinate_itself() 
     let lock = kargo_core::lockfile::Lockfile {
         targets: Vec::new(),
         package: vec![kargo_core::lockfile::LockedPackage {
-            selection: Some(kargo_core::lockfile::Selection {
-                from: Vec::new(),
+            selection: vec![kargo_core::lockfile::Selection {
+                from: None,
                 variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
-            }),
+            }],
             ..recorded("lib-jvm", "com.example:lib-jvm:1.0.0")
         }],
     };
@@ -1074,11 +1076,51 @@ lib-jvm = \"com.example:lib-jvm:1.0.0\"
     assert_eq!(
         artifact(&again, "lib-jvm")
             .selection
-            .as_ref()
+            .first()
             .and_then(|s| s.variants.get("jvm"))
             .map(String::as_str),
         Some("jvmApiElements"),
         "metadata that cannot be reached is not a reason to forget which variant the last          resolution chose here"
+    );
+}
+
+/// Two declarations answered by one coordinate share its variant map, so a
+/// replay of the second can be handed a target the first placed here.
+#[tokio::test]
+async fn a_shared_coordinate_does_not_lend_one_declaration_the_others_target() {
+    let outage = without_metadata().await;
+    // One selection per declaration: `a` placed the JVM here, `lib` placed
+    // iOS. Sharing a variant map between them is what handed `lib` a JVM
+    // placement it never made.
+    let shared = kargo_core::lockfile::LockedPackage {
+        selection: vec![
+            kargo_core::lockfile::Selection {
+                from: Some("com.example:a:1.0.0".to_string()),
+                variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
+            },
+            kargo_core::lockfile::Selection {
+                from: Some("com.example:lib:1.0.0".to_string()),
+                variants: std::iter::once(("ios-arm64".to_string(), "iosArm64ApiElements".to_string())).collect(),
+            },
+        ],
+        ..recorded("a2", "com.example:a:1.0.0")
+    };
+    let own = recorded("lib-jvm", "com.example:lib:1.0.0");
+    let lock = kargo_core::lockfile::Lockfile {
+        targets: vec!["jvm".to_string()],
+        package: vec![shared, own],
+    };
+    let declares = "
+[dependencies]
+lib = \"com.example:lib:1.0.0\"
+";
+
+    let outcome = resolve_with(&outage, declares, Some(&lock)).await;
+
+    assert!(
+        outcome.is_ok(),
+        "a coordinate another declaration also answers must not hand this one a target it          placed elsewhere: {:?}",
+        outcome.err().map(|e| format!("{e:?}"))
     );
 }
 
@@ -1214,9 +1256,9 @@ relay = \"com.example:relay:1.0.0\"
     assert_eq!(
         artifact(&result, "relay-jvm")
             .selection
-            .as_ref()
-            .map(|s| s.from.clone()),
-        Some(vec!["com.example:relay:1.0.0".to_string()]),
+            .first()
+            .and_then(|s| s.from.as_deref()),
+        Some("com.example:relay:1.0.0"),
         "the intermediate coordinate is not what the manifest named, so recording it leaves \
          nothing able to recognise the declaration this artifact answers"
     );

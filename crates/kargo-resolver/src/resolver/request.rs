@@ -112,7 +112,7 @@ impl QueueEntry {
     pub fn declared_at(&self) -> String {
         self.selection
             .as_ref()
-            .and_then(|selection| selection.from.first().cloned())
+            .and_then(|selection| selection.from.clone())
             .unwrap_or_else(|| self.coord_key())
     }
 
@@ -152,13 +152,15 @@ impl QueueEntry {
         }
 
         let selection = narrowed.selection.get_or_insert_with(|| Selection {
-            from: Vec::new(),
+            from: None,
             variants: std::collections::BTreeMap::new(),
         });
         for (target, variant) in chosen {
             selection.variants.entry(target).or_insert(variant);
         }
-        selection.from.retain(|from| from != &coordinate);
+        if selection.from.as_ref() == Some(&coordinate) {
+            selection.from = None;
+        }
         narrowed
     }
 

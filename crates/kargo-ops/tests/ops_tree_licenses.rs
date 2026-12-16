@@ -87,7 +87,7 @@ fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
         checksum: None,
         dependencies: vec![],
         targets: vec![],
-        selection: None,
+        selection: Vec::new(),
     }
 }
 

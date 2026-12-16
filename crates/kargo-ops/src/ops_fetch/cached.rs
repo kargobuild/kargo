@@ -256,7 +256,7 @@ mod tests {
                 checksum: None,
                 dependencies: vec![],
                 targets: vec![],
-                selection: None,
+                selection: Vec::new(),
             }],
             version_requests: HashMap::new(),
         };
@@ -439,7 +439,7 @@ checksum = \"deadbeef\"
                     targets: vec![],
                     packaging: None,
                     dependencies: vec![],
-                    selection: None,
+                    selection: Vec::new(),
                 },
                 kargo_core::lockfile::LockedPackage {
                     name: "no-checksum".into(),
@@ -451,7 +451,7 @@ checksum = \"deadbeef\"
                     targets: vec![],
                     packaging: None,
                     dependencies: vec![],
-                    selection: None,
+                    selection: Vec::new(),
                 },
             ],
         };
