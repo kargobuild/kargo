@@ -55,6 +55,9 @@ pub struct Reach {
     pub targets: Vec<String>,
     /// What variant selection decided on this path, if it decided anything.
     pub selection: Option<kargo_core::lockfile::Selection>,
+    /// Whether this path took the coordinate from a POM because the module
+    /// metadata that POM promised could not be read.
+    pub pom_fallback: bool,
 }
 
 /// Edge label in the dependency graph.
@@ -164,12 +167,19 @@ impl Graph {
     pub fn merge_reach(&mut self, idx: NodeIndex, reach: Reach) -> bool {
         let node = &mut self.graph[idx];
         let mut grew = false;
+        // Whether anything has answered for this coordinate's own metadata, as
+        // opposed to pointing here from another declaration's: a redirect says
+        // nothing about the `.module` this coordinate's POM promised and nobody
+        // could read, and a path that took the POM instead is evidence the
+        // question went unasked. An answer outranks that however they arrive.
+        let own = node.to_string();
+        let answers_here =
+            |selection: &kargo_core::lockfile::Selection| selection.from.as_ref().is_none_or(|from| from == &own);
+        if reach.pom_fallback && !node.selection.iter().any(answers_here) {
+            node.pom_fallback = true;
+        }
         if let Some(reached_as) = reach.selection {
-            // Only a choice made here answers for this coordinate's own
-            // metadata: a redirect from another declaration says nothing about
-            // the `.module` this one's POM promised and nobody could read.
-            let own = node.to_string();
-            if reached_as.from.as_ref().is_none_or(|from| from == &own) {
+            if answers_here(&reached_as) {
                 node.pom_fallback = false;
             }
             grew |= answer(&mut node.selection, reached_as);

@@ -1192,6 +1192,15 @@ async fn without_mid_metadata() -> MockServer {
     .await;
     serve(&server, "relay-mid", "pom", pom("relay-mid", "1.0.0", true, &[])).await;
     serve(&server, "relay-jvm", "pom", pom("relay-jvm", "1.0.0", true, &[])).await;
+    // Names the hop outright, which is the second reach: it chooses no variant
+    // and the metadata that would have chosen one is what is missing.
+    serve(
+        &server,
+        "mid-holder",
+        "pom",
+        pom("mid-holder", "1.0.0", false, &["relay-mid"]),
+    )
+    .await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
@@ -1220,6 +1229,31 @@ z-relay = \"com.example:relay:1.0.0\"
     assert!(
         artifact(&result, "relay-mid").pom_fallback,
         "this coordinate's own metadata is what could not be read, and another declaration          pointing here does not make that false"
+    );
+}
+
+/// The redirect reaches the coordinate first and chose a variant at the module
+/// that redirected, so it is no evidence about this coordinate's own metadata.
+/// A later path that took the POM instead is, and a reach carrying no selection
+/// used to say nothing at all.
+#[tokio::test]
+async fn a_pom_reach_after_a_redirect_still_marks_the_fallback() {
+    let partial = without_mid_metadata().await;
+    // The keys place the redirect first, so the POM reach arrives at a node
+    // already created without the mark.
+    let both = "
+[dependencies]
+a-relay = \"com.example:relay:1.0.0\"
+z-holder = \"com.example:mid-holder:1.0.0\"
+";
+
+    let result = resolve_with(&partial, both, None)
+        .await
+        .expect("the POMs are still served");
+
+    assert!(
+        artifact(&result, "relay-mid").pom_fallback,
+        "a path that named this coordinate from a POM got no variant, and the metadata that          would have chosen one is still unread"
     );
 }
 
