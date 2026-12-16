@@ -270,6 +270,14 @@ pub fn declarations(manifest: &Manifest) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// Each declaration's coordinate and the scope it is declared in.
+pub fn declared_scopes(manifest: &Manifest) -> Vec<(String, String)> {
+    collect_direct_deps(manifest)
+        .into_iter()
+        .map(|declared| (declared.coord.to_string(), declared.scope))
+        .collect()
+}
+
 fn resolve_dep_coordinate(dep: &Dependency, _name: &str, manifest: &Manifest) -> Option<MavenCoordinate> {
     match dep {
         Dependency::Short(s) => MavenCoordinate::parse(s),

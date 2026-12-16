@@ -12,7 +12,7 @@ mod fresh;
 mod scope;
 
 pub use compat::{checksums, supported, WRITTEN_BY};
-pub use scope::settled;
+pub use scope::{answers, settled};
 
 /// Deterministic lockfile recording exact resolved dependency versions.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -43,6 +43,28 @@ impl Lockfile {
         self.package.iter().any(|p| p.answers(&coordinate))
     }
 
+    /// Whether the file records each declaration in the scope it is declared
+    /// in.
+    ///
+    /// A coordinate already locked for one scope answers [`is_up_to_date`] in
+    /// every other, since that asks about versions. A processor newly declared
+    /// as a dependency as well would keep the file it is already named in, and
+    /// a resolution that never ran is one that never put it on the compile
+    /// classpath.
+    ///
+    /// [`is_up_to_date`]: Lockfile::is_up_to_date
+    pub fn covers_scopes(&self, declared: &[(String, String)]) -> bool {
+        declared
+            .iter()
+            .all(|(coordinate, scope)| self.records(coordinate, scope))
+    }
+
+    fn records(&self, coordinate: &str, scope: &str) -> bool {
+        self.package
+            .iter()
+            .any(|pkg| pkg.answers(coordinate) && super::answers(&pkg.scopes(), scope))
+    }
+
     /// Whether each declaration's placements cover the targets it resolves
     /// for, as `declared` pairs its `group:artifact:version` with them.
     ///

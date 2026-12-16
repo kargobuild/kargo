@@ -46,6 +46,17 @@ fn covers(wider: &str, scope: &str) -> bool {
     wider != scope && covered.iter().all(|path| wide.contains(path))
 }
 
+/// Whether a package recorded in `recorded` is already on every classpath
+/// `wanted` would put it on.
+///
+/// Coverage rather than equality: a dev-dependency something else compiles
+/// against records `compile`, which is on the test path too, and asking the
+/// file for the literal `test` beside it would call a current lockfile stale
+/// on every build.
+pub fn answers(recorded: &[&str], wanted: &str) -> bool {
+    recorded.iter().any(|scope| *scope == wanted || covers(scope, wanted))
+}
+
 /// Reads a scope written as one string or as a list of them.
 pub(super) fn read<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     struct OneOrMany;

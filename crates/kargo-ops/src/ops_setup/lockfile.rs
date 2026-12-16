@@ -98,6 +98,9 @@ fn covers_the_build(project_dir: &Path, manifest: &Manifest, lockfile: &Lockfile
     if !lockfile.covers_declarations(&kargo_resolver::resolver::declarations(manifest)) {
         return false;
     }
+    if !lockfile.covers_scopes(&kargo_resolver::resolver::declared_scopes(manifest)) {
+        return false;
+    }
     // Asked of the file rather than of a declaration: a transitive package
     // falls back to its POM the same way, and the manifest never named it.
     if lockfile.has_pom_fallback() {
@@ -302,6 +305,72 @@ mod tests {
             dependencies: vec![],
             selection: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_dev_dependency_the_file_records_more_broadly_is_not_stale() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        write(
+            &tmp.path().join("Kargo.toml"),
+            format!(
+                "{MANIFEST}[dev-dependencies]
+mockk = \"com.example:mockk:1.0.0\"
+"
+            )
+            .as_bytes(),
+        );
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"0.1.0\"
+
+[[package]]
+name = \"mockk\"
+group = \"com.example\"
+version = \"1.0.0\"
+scope = \"compile\"
+",
+        );
+        cache_jar(tmp.path(), "com.example", "mockk", "1.0.0");
+        let manifest = Manifest::from_path(&tmp.path().join("Kargo.toml")).expect("the fixture manifest is valid");
+
+        assert!(
+            !resolving(tmp.path(), &manifest, &lockfile_path),
+            "something else compiles against it, which is the test path as well, so asking for the              literal test scope beside it would re-resolve the graph on every build"
+        );
+    }
+
+    #[test]
+    fn a_dependency_moved_out_of_dev_dependencies_is_stale() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        write(
+            &tmp.path().join("Kargo.toml"),
+            format!(
+                "{MANIFEST}[dependencies]
+mockk = \"com.example:mockk:1.0.0\"
+"
+            )
+            .as_bytes(),
+        );
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"0.1.0\"
+
+[[package]]
+name = \"mockk\"
+group = \"com.example\"
+version = \"1.0.0\"
+scope = \"test\"
+",
+        );
+        cache_jar(tmp.path(), "com.example", "mockk", "1.0.0");
+        let manifest = Manifest::from_path(&tmp.path().join("Kargo.toml")).expect("the fixture manifest is valid");
+
+        assert!(
+            resolving(tmp.path(), &manifest, &lockfile_path),
+            "the manifest now compiles against what it used to only test with, and a file that              records the test scope keeps it off the compile classpath however current its version              looks"
+        );
     }
 
     #[test]
