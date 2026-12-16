@@ -255,7 +255,10 @@ impl<'a> Walk<'a> {
 
         self.resolved.insert(key.clone(), (entry.version.clone(), entry.depth));
         let node = self.graph.add_node(ResolvedNode {
-            scope: vec![entry.scope.clone()],
+            needs: vec![kargo_core::lockfile::Need {
+                scope: entry.scope.clone(),
+                targets: entry.targets.iter().map(ToString::to_string).collect(),
+            }],
             group: entry.group.clone(),
             artifact: entry.artifact.clone(),
             version: entry.version.clone(),

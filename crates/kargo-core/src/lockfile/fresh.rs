@@ -53,16 +53,22 @@ impl Lockfile {
     /// classpath.
     ///
     /// [`is_up_to_date`]: Lockfile::is_up_to_date
-    pub fn covers_scopes(&self, declared: &[(String, String)]) -> bool {
-        declared
-            .iter()
-            .all(|(coordinate, scope)| self.records(coordinate, scope))
+    pub fn covers_scopes(&self, declared: &[(String, super::Need)]) -> bool {
+        declared.iter().all(|(coordinate, need)| self.records(coordinate, need))
     }
 
-    fn records(&self, coordinate: &str, scope: &str) -> bool {
-        self.package
-            .iter()
-            .any(|pkg| pkg.answers(coordinate) && super::answers(&pkg.scopes(), scope))
+    /// Per target, since a package can be recorded in one scope for one target
+    /// and another for the next: a declaration under `[target.jvm.dependencies]`
+    /// is answered by what the file records for the JVM, whatever it records
+    /// beside it.
+    fn records(&self, coordinate: &str, need: &super::Need) -> bool {
+        self.package.iter().any(|pkg| {
+            pkg.answers(coordinate)
+                && need
+                    .targets
+                    .iter()
+                    .all(|target| super::answers(&pkg.scopes_for(target), &need.scope))
+        })
     }
 
     /// Whether each declaration's placements cover the targets it resolves

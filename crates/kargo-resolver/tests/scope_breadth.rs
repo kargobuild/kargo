@@ -103,7 +103,7 @@ fn scopes_of(result: &ResolutionResult, artifact: &str) -> Vec<String> {
         .iter()
         .find(|a| a.artifact == artifact)
         .unwrap_or_else(|| panic!("{artifact} is missing from the resolution"));
-    kargo_core::lockfile::settled(&found.scope)
+    found.scope.all().into_iter().map(ToString::to_string).collect()
 }
 
 const BOTH: &str = "\n[dependencies]\n\
@@ -201,6 +201,45 @@ async fn a_processor_the_code_also_compiles_against_keeps_both_scopes() {
     assert!(
         scopes.contains(&"ksp".to_string()) && scopes.contains(&"compile".to_string()),
         "a processor jar the code compiles against belongs on both paths: {scopes:?}"
+    );
+}
+
+/// A library one target compiles against and another only tests with: one
+/// scope list for the coordinate answered for both at once, putting a test-only
+/// jar on a classpath that target never asked for it on.
+#[tokio::test]
+async fn a_scope_one_target_has_does_not_follow_the_others() {
+    let server = repository().await;
+    let split = "
+[targets.jvm]
+
+[targets.ios-arm64]
+
+[dev-dependencies]
+core = \"org.example:core:1.0\"
+
+[target.jvm.dependencies]
+core = \"org.example:core:1.0\"
+";
+
+    let result = resolve(&server, split).await;
+    let core = result
+        .artifacts
+        .iter()
+        .find(|a| a.artifact == "core")
+        .expect("core is declared twice over");
+
+    assert_eq!(
+        core.scope.for_target("jvm"),
+        vec!["compile"],
+        "the JVM declared it as a dependency: {:?}",
+        core.scope
+    );
+    assert_eq!(
+        core.scope.for_target("ios-arm64"),
+        vec!["test"],
+        "iOS asked for it to test with, and nothing else reached it there: {:?}",
+        core.scope
     );
 }
 

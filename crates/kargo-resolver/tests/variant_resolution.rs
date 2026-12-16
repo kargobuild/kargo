@@ -821,7 +821,7 @@ fn as_lockfile(result: &ResolutionResult) -> kargo_core::lockfile::Lockfile {
                 group: a.group.clone(),
                 artifact: a.artifact.clone(),
                 version: a.version.clone(),
-                scope: kargo_core::lockfile::settled(&a.scope),
+                scope: a.scope.clone(),
                 source: None,
                 checksum: None,
                 targets: a.targets.clone(),
@@ -903,7 +903,7 @@ fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
         version: "1.0.0".to_string(),
         checksum: None,
         source: None,
-        scope: vec!["compile".to_string()],
+        scope: kargo_core::lockfile::Scopes::Every(vec!["compile".to_string()]),
         targets: vec![],
         packaging: None,
         selection: vec![kargo_core::lockfile::Selection {

@@ -56,14 +56,7 @@ pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) 
         if pkg.is_tool() {
             continue;
         }
-        // Every scope it was resolved in, not one: a processor the code also
-        // compiles against belongs on the processor path and the compile
-        // classpath both.
-        let wanted: Vec<&str> = pkg
-            .scopes()
-            .into_iter()
-            .filter(|scope| needed_by(pkg, scope, target))
-            .collect();
+        let wanted = wanted_by(pkg, target);
         if wanted.is_empty() {
             continue;
         }
@@ -105,15 +98,36 @@ pub fn assemble(project_root: &Path, target: KotlinTarget, lockfile: &Lockfile) 
     }
 }
 
+// Every scope `target` needs the package in, not one: a processor the code also
+// compiles against belongs on the processor path and the compile classpath
+// both.
+//
 // A processor and its transitives run on the JVM whatever the project compiles
-// for, and resolution records them for it, so matching them against an Android
-// or native build's own target would drop the processor from its own classpath.
-fn needed_by(pkg: &LockedPackage, scope: &str, target: KotlinTarget) -> bool {
-    let runs_on = match scope {
-        "ksp" | "kapt" => KotlinTarget::Jvm,
-        _ => target,
-    };
-    pkg.serves(runs_on.kebab_name())
+// for, and resolution records them for it, so matching a processor scope
+// against an Android or native build's own target would drop the processor from
+// its own classpath.
+fn wanted_by(pkg: &LockedPackage, target: KotlinTarget) -> Vec<&str> {
+    let mut wanted: Vec<&str> = recorded_for(pkg, target)
+        .into_iter()
+        .filter(|scope| !runs_the_processor(scope))
+        .collect();
+    wanted.extend(
+        recorded_for(pkg, KotlinTarget::Jvm)
+            .into_iter()
+            .filter(|scope| runs_the_processor(scope)),
+    );
+    wanted
+}
+
+fn recorded_for(pkg: &LockedPackage, target: KotlinTarget) -> Vec<&str> {
+    if !pkg.serves(target.kebab_name()) {
+        return Vec::new();
+    }
+    pkg.scopes_for(target.kebab_name())
+}
+
+fn runs_the_processor(scope: &str) -> bool {
+    matches!(scope, "ksp" | "kapt")
 }
 
 fn compiled_classes(cache: &LocalCache, pkg: &LockedPackage, aars: &mut Vec<aar::Unpacked>) -> Option<PathBuf> {

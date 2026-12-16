@@ -5,7 +5,7 @@ use kargo_resolver::graph::{DepEdge, Graph, ResolvedNode};
 
 fn make_node(group: &str, artifact: &str, version: &str) -> ResolvedNode {
     ResolvedNode {
-        scope: Vec::new(),
+        needs: Vec::new(),
         pom_fallback: false,
         group: group.to_string(),
         artifact: artifact.to_string(),
@@ -107,7 +107,7 @@ fn tree_groups_by_scope() {
 
     let a = g.add_node(make_node("org.a", "lib", "1.0"));
     let b = g.add_node(ResolvedNode {
-        scope: Vec::new(),
+        needs: Vec::new(),
         pom_fallback: false,
         group: "org.b".into(),
         artifact: "test-lib".into(),

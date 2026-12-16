@@ -48,13 +48,12 @@ pub fn resolution_to_lockfile_packages(
         .iter()
         .map(|a| {
             let coord_key = format!("{}:{}:{}", a.group, a.artifact, a.version);
-            let scope = kargo_core::lockfile::settled(&a.scope);
             ResolvedPackageInfo {
                 pom_fallback: a.pom_fallback,
                 group: a.group.clone(),
                 artifact: a.artifact.clone(),
                 version: a.version.clone(),
-                scope,
+                scope: a.scope.clone(),
                 source: sources.get(&coord_key).cloned(),
                 checksum: checksums.get(&coord_key).cloned(),
                 targets: a.targets.clone(),
@@ -110,7 +109,7 @@ mod tests {
             version: "1.0.0".into(),
             checksum: checksum.map(str::to_string),
             source: source.map(str::to_string),
-            scope: vec![scope.into()],
+            scope: kargo_core::lockfile::Scopes::Every(vec![scope.into()]),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -125,7 +124,7 @@ mod tests {
             artifacts: artifacts
                 .iter()
                 .map(|(name, scope)| kargo_resolver::resolver::ResolvedArtifact {
-                    scope: vec![(*scope).to_string()],
+                    scope: kargo_core::lockfile::Scopes::Every(vec![(*scope).to_string()]),
                     pom_fallback: false,
                     group: "com.example".into(),
                     artifact: (*name).into(),

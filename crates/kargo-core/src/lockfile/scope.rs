@@ -1,8 +1,110 @@
-//! What a package is needed for: the scopes it was resolved in, and how they
-//! are written.
+//! What a package is needed for: the scopes it was resolved in, which targets
+//! each belongs to, and how they are written.
 
-use serde::de::{SeqAccess, Visitor};
-use serde::{Deserializer, Serializer};
+use std::collections::BTreeMap;
+
+use serde::de::{MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// One thing a package is needed for, and by which targets.
+///
+/// The input [`Scopes`] is built from, never written to a file: a path through
+/// the graph needs a package in one scope, for the targets that path reaches,
+/// and what the file records is what those add up to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Need {
+    /// `compile`, `runtime`, `provided`, `test`, `ksp` or `kapt`.
+    pub scope: String,
+    /// The targets this path reaches, by kebab name.
+    pub targets: Vec<String>,
+}
+
+/// The scopes a package was resolved in.
+///
+/// One list for almost every package, because almost every package is needed
+/// the same way by every target that needs it at all. A library one target
+/// compiles against while another only tests with is the exception, and one
+/// list for it would put a test-only jar on a compile classpath.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scopes {
+    /// The same scopes whatever target needs it. Empty means `compile`.
+    Every(Vec<String>),
+    /// Scopes that differ between targets, by kebab name.
+    PerTarget(BTreeMap<String, Vec<String>>),
+}
+
+impl Default for Scopes {
+    fn default() -> Self {
+        Self::Every(Vec::new())
+    }
+}
+
+impl Scopes {
+    /// What each path needed the package for, added up.
+    ///
+    /// Collapses to one list wherever the targets agree, which keeps the
+    /// per-target form for the packages that actually need it.
+    pub fn from_needs(needs: &[Need]) -> Self {
+        let mut by_target: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for need in needs {
+            for target in &need.targets {
+                by_target.entry(target.clone()).or_default().push(need.scope.clone());
+            }
+        }
+        for scopes in by_target.values_mut() {
+            *scopes = settled(scopes);
+        }
+
+        match agreed(&by_target) {
+            Some(shared) => Self::Every(shared),
+            None => Self::PerTarget(by_target),
+        }
+    }
+
+    /// Every scope the package was resolved in, for a reader that does not
+    /// have one target in mind. Never empty: nothing recorded means `compile`.
+    pub fn all(&self) -> Vec<&str> {
+        let scopes: Vec<&str> = match self {
+            Self::Every(scopes) => scopes.iter().map(String::as_str).collect(),
+            Self::PerTarget(by_target) => {
+                let mut found: Vec<&str> = by_target.values().flatten().map(String::as_str).collect();
+                found.sort_unstable();
+                found.dedup();
+                found
+            }
+        };
+        if scopes.is_empty() {
+            return vec!["compile"];
+        }
+        scopes
+    }
+
+    /// The scopes `target` needs the package in.
+    pub fn for_target(&self, target: &str) -> Vec<&str> {
+        match self {
+            Self::Every(_) => self.all(),
+            Self::PerTarget(by_target) => by_target
+                .get(target)
+                .map(|scopes| scopes.iter().map(String::as_str).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Whether nothing is recorded, which the file omits the field for.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Every(scopes) => scopes.is_empty(),
+            Self::PerTarget(by_target) => by_target.is_empty(),
+        }
+    }
+}
+
+/// The one list every target agrees on, where they do.
+fn agreed(by_target: &BTreeMap<String, Vec<String>>) -> Option<Vec<String>> {
+    let mut found = by_target.values();
+    let first = found.next()?;
+    found.all(|scopes| scopes == first).then(|| first.clone())
+}
 
 /// The classpaths a scope puts a package on.
 ///
@@ -57,11 +159,11 @@ pub fn answers(recorded: &[&str], wanted: &str) -> bool {
     recorded.iter().any(|scope| *scope == wanted || covers(scope, wanted))
 }
 
-/// Reads a scope written as one string or as a list of them.
-pub(super) fn read<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-    struct OneOrMany;
+/// One scope, or a list of them.
+fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    struct Read;
 
-    impl<'de> Visitor<'de> for OneOrMany {
+    impl<'de> Visitor<'de> for Read {
         type Value = Vec<String>;
 
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -81,14 +183,75 @@ pub(super) fn read<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Str
         }
     }
 
-    deserializer.deserialize_any(OneOrMany)
+    deserializer.deserialize_any(Read)
 }
 
-/// Writes a single scope as a string, keeping the shape every package that is
-/// needed one way has always had, and several as a list.
-pub(super) fn write<S: Serializer>(scopes: &[String], serializer: S) -> Result<S::Ok, S::Error> {
-    match scopes {
-        [only] => serializer.serialize_str(only),
-        _ => serializer.collect_seq(scopes),
+impl<'de> Deserialize<'de> for Scopes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Read;
+
+        impl<'de> Visitor<'de> for Read {
+            type Value = Scopes;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a scope, a list of scopes, or a table of them by target")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, scope: &str) -> Result<Self::Value, E> {
+                Ok(Scopes::Every(vec![scope.to_string()]))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut scopes = Vec::new();
+                while let Some(scope) = seq.next_element::<String>()? {
+                    scopes.push(scope);
+                }
+                Ok(Scopes::Every(scopes))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut by_target = BTreeMap::new();
+                while let Some(target) = map.next_key::<String>()? {
+                    by_target.insert(target, map.next_value_seed(OneOrMany)?);
+                }
+                Ok(Scopes::PerTarget(by_target))
+            }
+        }
+
+        deserializer.deserialize_any(Read)
+    }
+}
+
+/// A map value read as one scope or a list of them.
+struct OneOrMany;
+
+impl<'de> serde::de::DeserializeSeed<'de> for OneOrMany {
+    type Value = Vec<String>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        one_or_many(deserializer)
+    }
+}
+
+impl Serialize for Scopes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Every(scopes) => Written(scopes).serialize(serializer),
+            Self::PerTarget(by_target) => {
+                serializer.collect_map(by_target.iter().map(|(target, scopes)| (target, Written(scopes))))
+            }
+        }
+    }
+}
+
+/// A target's scopes, written as a string where it is needed one way.
+struct Written<'a>(&'a Vec<String>);
+
+impl Serialize for Written<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0.as_slice() {
+            [only] => serializer.serialize_str(only),
+            scopes => serializer.collect_seq(scopes),
+        }
     }
 }

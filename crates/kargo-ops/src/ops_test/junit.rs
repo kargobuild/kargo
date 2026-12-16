@@ -88,7 +88,7 @@ mod tests {
             version: "1.0.0".into(),
             checksum: None,
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -131,7 +131,7 @@ mod tests {
     fn lockfile_needs_junit_ignores_the_launcher_it_recorded_itself() {
         let mut launcher = locked("junit-platform-console-standalone");
         launcher.group = "org.junit.platform".into();
-        launcher.scope = vec![kargo_core::lockfile::TOOL_SCOPE.into()];
+        launcher.scope = kargo_core::lockfile::Scopes::Every(vec![kargo_core::lockfile::TOOL_SCOPE.into()]);
 
         assert!(
             !lockfile_needs_junit(&Lockfile {

@@ -12,7 +12,7 @@ mod fresh;
 mod scope;
 
 pub use compat::{checksums, supported, WRITTEN_BY};
-pub use scope::{answers, settled};
+pub use scope::{answers, settled, Need, Scopes};
 
 /// Deterministic lockfile recording exact resolved dependency versions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,13 +66,8 @@ pub struct LockedPackage {
     /// a processor JAR is fetched by the pass that needs it, so its absence
     /// from the cache says nothing about whether the lockfile is current.
     /// [`TOOL_SCOPE`] is the one value that is not a resolution scope at all.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "scope::read",
-        serialize_with = "scope::write"
-    )]
-    pub scope: Vec<String>,
+    #[serde(default, skip_serializing_if = "Scopes::is_empty")]
+    pub scope: Scopes,
     /// The targets that need this package. Empty means all of them, which is
     /// why it is omitted from the file rather than written as `[]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -145,7 +140,7 @@ pub struct LockedDependencyRef {
 impl LockedPackage {
     /// Whether this entry carries the [`TOOL_SCOPE`].
     pub fn is_tool(&self) -> bool {
-        self.scope.iter().any(|scope| scope == TOOL_SCOPE)
+        self.scopes().contains(&TOOL_SCOPE)
     }
 
     /// `group:artifact:version`, the coordinate this entry locks.
@@ -190,10 +185,12 @@ impl LockedPackage {
     /// The scopes it was resolved in. An empty field means `compile`, which
     /// is what almost every package records.
     pub fn scopes(&self) -> Vec<&str> {
-        if self.scope.is_empty() {
-            return vec!["compile"];
-        }
-        self.scope.iter().map(String::as_str).collect()
+        self.scope.all()
+    }
+
+    /// The scopes `target` needs this package in.
+    pub fn scopes_for(&self, target: &str) -> Vec<&str> {
+        self.scope.for_target(target)
     }
 
     /// Whether this package is one `target` needs. An empty list is every
@@ -339,8 +336,8 @@ pub struct ResolvedPackageInfo {
     pub artifact: String,
     /// The version resolution settled on.
     pub version: String,
-    /// The scopes it was resolved in. Empty for `compile`.
-    pub scope: Vec<String>,
+    /// The scopes it was resolved in, by target where those differ.
+    pub scope: Scopes,
     /// The repository it came from.
     pub source: Option<String>,
     /// The JAR's SHA-256, where the repository published one.

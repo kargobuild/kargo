@@ -121,7 +121,7 @@ mod tests {
         let own = LocalCache::new(tmp.path());
         let mut resolved = resolves_to_nothing();
         resolved.artifacts.push(kargo_resolver::resolver::ResolvedArtifact {
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             pom_fallback: false,
             group: "io.ktor".into(),
             artifact: "ktor-server-netty-jvm".into(),
@@ -152,7 +152,7 @@ mod tests {
         let own = LocalCache::new(tmp.path());
         let mut resolved = resolves_to_nothing();
         resolved.artifacts.push(kargo_resolver::resolver::ResolvedArtifact {
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             pom_fallback: false,
             group: "org.jetbrains.kotlin".into(),
             artifact: "kotlin-test".into(),
