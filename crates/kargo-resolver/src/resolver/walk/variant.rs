@@ -110,6 +110,10 @@ fn staying(entry: &QueueEntry, targets: Vec<KotlinTarget>) -> Placement {
 }
 
 impl Placement {
+    fn coord_key(&self) -> String {
+        format!("{}:{}:{}", self.group, self.artifact, self.version)
+    }
+
     /// Whether this placement is the coordinate that was already asked for.
     pub(super) fn is_at(&self, entry: &QueueEntry) -> bool {
         (&self.group, &self.artifact, &self.version) == (&entry.group, &entry.artifact, &entry.version)
@@ -133,7 +137,8 @@ impl Placement {
             exclusions: from.exclusions.clone(),
             targets: self.targets.clone(),
             selection: Some(Selection {
-                from: from.declared_at(),
+                // Omitted where it is this coordinate, which answers for itself.
+                from: Some(from.declared_at()).filter(|declared| declared != &self.coord_key()),
                 variants: self.variants.clone(),
             }),
             hops: from.hops + 1,
@@ -182,7 +187,7 @@ impl Walk<'_> {
         let mut stays = None;
         for placement in placements {
             if placement.is_at(&entry) {
-                stays = Some(placement.targets);
+                stays = Some(placement);
                 continue;
             }
             let mut redirected = placement.entry(&entry);
@@ -193,7 +198,7 @@ impl Walk<'_> {
             self.queue.push_front(redirected);
         }
 
-        stays.map(|targets| entry.narrowed_to(targets))
+        stays.map(|placement| entry.staying_at(placement.targets, placement.variants))
     }
 
     // Metadata that cannot be reached is not evidence that a dependency stopped

@@ -112,7 +112,8 @@ impl QueueEntry {
     pub fn declared_at(&self) -> String {
         self.selection
             .as_ref()
-            .map_or_else(|| self.coord_key(), |selection| selection.from.clone())
+            .and_then(|selection| selection.from.clone())
+            .unwrap_or_else(|| self.coord_key())
     }
 
     /// The same request, at the version resolution settled on.
@@ -124,6 +125,36 @@ impl QueueEntry {
     ///
     /// The variants go with them: a selection recorded for a target that
     /// resolved somewhere else describes a different artifact.
+    /// The same request, narrowed to the targets a placement kept here, with
+    /// the variants they chose at this coordinate.
+    ///
+    /// Recorded for the placement that stayed as well as for the ones that
+    /// redirected: a module whose variant has no `available-at` is selected
+    /// where it stands, and a lockfile that says nothing about it cannot be
+    /// told from one written while the module's metadata was unreachable.
+    ///
+    /// A variant already carried wins, because it is the one that chose this
+    /// coordinate -- the redirect that led here -- and this one only confirms
+    /// where the chain ended.
+    pub fn staying_at(self, targets: Vec<KotlinTarget>, chose: std::collections::BTreeMap<String, String>) -> Self {
+        let coordinate = self.coord_key();
+        let mut narrowed = self.narrowed_to(targets);
+        let selection = narrowed.selection.get_or_insert_with(|| Selection {
+            from: None,
+            variants: std::collections::BTreeMap::new(),
+        });
+        for target in &narrowed.targets {
+            let name = target.to_string();
+            if let Some(variant) = chose.get(&name) {
+                selection.variants.entry(name).or_insert_with(|| variant.clone());
+            }
+        }
+        if selection.from.as_ref() == Some(&coordinate) {
+            selection.from = None;
+        }
+        narrowed
+    }
+
     pub fn narrowed_to(self, targets: Vec<KotlinTarget>) -> Self {
         let selection = self.selection.map(|selection| Selection {
             variants: targets

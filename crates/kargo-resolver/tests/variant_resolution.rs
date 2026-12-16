@@ -380,9 +380,14 @@ async fn the_lockfile_records_which_variant_named_the_coordinate() {
         "no POM names this coordinate for the JVM target, so the choice is only reproducible \
          if the lockfile says which variant made it"
     );
-    assert!(
-        artifact(&result, "leaf").selection.is_none(),
-        "a coordinate reached through POMs alone has no variant selection to record"
+    assert_eq!(
+        artifact(&result, "leaf")
+            .selection
+            .as_ref()
+            .and_then(|s| s.variants.get("jvm"))
+            .map(String::as_str),
+        Some("jvmApiElements-published"),
+        "a coordinate a POM named is still asked which variant the target takes, and the answer          is as worth recording as a redirect's"
     );
 }
 
@@ -552,6 +557,38 @@ ouroboros = \"com.example:ouroboros:1.0.0\"
     );
 }
 
+/// `jvmonly` publishes a JVM variant at its own coordinate, so nothing
+/// redirects and the placement stays where it was asked for. That arm carried
+/// the targets across and dropped the variant names with the placement, which
+/// left the commonest case of all -- `kotlin-stdlib` among them -- saying
+/// nothing about what every build selected.
+#[tokio::test]
+async fn a_variant_that_keeps_its_own_coordinate_is_recorded_too() {
+    let server = repository().await;
+    let declares = "
+[targets.jvm]
+
+[dependencies]
+jvmonly = \"com.example:jvmonly:1.0.0\"
+";
+
+    let result = resolve(&server, declares).await.expect("every file is served");
+    let selection = artifact(&result, "jvmonly")
+        .selection
+        .as_ref()
+        .expect("a placement that stayed still chose a variant to stay as");
+
+    assert_eq!(
+        selection.variants.get("jvm").map(String::as_str),
+        Some("jvmApiElements"),
+        "the variant the JVM chose is what the module was consulted for"
+    );
+    assert_eq!(
+        selection.from, None,
+        "and it answers its own declaration, which the file says by not saying otherwise"
+    );
+}
+
 #[tokio::test]
 async fn a_target_only_dependency_is_resolved_for_that_target_alone() {
     let server = repository().await;
@@ -695,7 +732,7 @@ fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
         targets: vec![],
         packaging: None,
         selection: Some(kargo_core::lockfile::Selection {
-            from: from.to_string(),
+            from: Some(from.to_string()),
             variants: std::iter::once(("jvm".to_string(), "jvmApiElements".to_string())).collect(),
         }),
         dependencies: vec![],
@@ -716,7 +753,7 @@ async fn unreachable_metadata_replays_the_placement_the_lockfile_recorded() {
         artifact(&again, "lib-jvm")
             .selection
             .as_ref()
-            .map(|s| s.from.as_str()),
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "a lockfile exists to make resolution reproducible, so metadata that cannot be reached          must not quietly rewrite the coordinate a declaration resolved to"
     );
@@ -775,7 +812,7 @@ async fn rebuilding_the_lockfile_keeps_a_selection_it_cannot_re_derive() {
         artifact(&again, "lib-jvm")
             .selection
             .as_ref()
-            .map(|s| s.from.as_str()),
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "`kargo lock` re-settles every version, which is its job, but rewriting which platform          artifact a declaration resolved to is not -- least of all because a `.module` could          not be read"
     );
@@ -828,7 +865,10 @@ async fn a_target_with_nothing_recorded_falls_back_to_the_pom_on_its_own() {
          answers for that target rather than for the whole declaration"
     );
     assert_eq!(
-        artifact(&again, "lib-jvm").selection.as_ref().map(|s| s.from.as_str()),
+        artifact(&again, "lib-jvm")
+            .selection
+            .as_ref()
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:lib:1.0.0"),
         "while the target that was recorded keeps the placement the file holds"
     );
@@ -967,7 +1007,7 @@ relay = \"com.example:relay:1.0.0\"
         artifact(&result, "relay-jvm")
             .selection
             .as_ref()
-            .map(|s| s.from.as_str()),
+            .and_then(|s| s.from.as_deref()),
         Some("com.example:relay:1.0.0"),
         "the intermediate coordinate is not what the manifest named, so recording it leaves \
          nothing able to recognise the declaration this artifact answers"

@@ -44,6 +44,9 @@ checksum = "sha256:4d5e6f…"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 targets = ["jvm", "ios-arm64"]
+
+[package.selection.variants]
+jvm = "jvmApiElements"
 ```
 
 ### `kargo-version`
@@ -103,19 +106,30 @@ check after that is automatic.
 
 ### `[package.selection]`
 
-Present on a package a multiplatform coordinate resolved to. A library like
-`org.jetbrains.kotlinx:kotlinx-coroutines-core` publishes a variant per
-platform, each pointing at a per-platform artifact, and neither half of that is
-recorded in any POM:
+Present on a package whose publisher describes it with Gradle module metadata,
+which is where a variant per platform lives. A library like
+`org.jetbrains.kotlinx:kotlinx-coroutines-core` publishes one per platform, each
+pointing at a per-platform artifact, and neither half of that is recorded in any
+POM:
 
 | Field | Type | Description |
 |---|---|---|
-| `from` | string | The `group:artifact:version` whose declaration this coordinate answers. It is what lets a build recognise that the lockfile already covers what your manifest asks for. |
+| `from` | string | The `group:artifact:version` whose declaration this coordinate answers, when a variant pointed here from another one. Absent means this package's own coordinate, which is what a variant published without a redirect selects. |
 | `variants` | table | The variant each target took, by target name. |
 
 A target can also reach the package through another dependency's POM, which
 names an artifact outright and chooses no variant. Such a target appears in
 `targets` without appearing here.
+
+A dependency whose variant sits at its own coordinate — `kotlin-stdlib` is the
+one every project has — records only what each target chose:
+
+```toml
+[package.selection.variants]
+jvm = "jvmApiElements"
+```
+
+One a variant pointed at says where it was asked for as well:
 
 ```toml
 [package.selection]
@@ -126,8 +140,8 @@ jvm = "jvmApiElements-published"
 ios-arm64 = "iosArm64ApiElements-published"
 ```
 
-The section is absent for everything a POM named by itself, which is almost
-everything.
+The section is absent for everything a POM named by itself, which on Maven
+Central is still most things.
 
 ### `[[package.dependencies]]`
 

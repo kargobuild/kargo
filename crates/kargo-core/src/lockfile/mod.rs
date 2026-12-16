@@ -89,8 +89,13 @@ pub struct LockedPackage {
 /// recognise what the manifest asked for, and the variant each target took.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Selection {
-    /// The `group:artifact:version` whose declaration this coordinate answers.
-    pub from: String,
+    /// The `group:artifact:version` whose declaration this coordinate answers,
+    /// when a variant redirected to get here. Absent means this package's own
+    /// coordinate, which is the common case: a module that publishes a usable
+    /// variant without an `available-at` is selected where it stands, and
+    /// repeating its coordinate here would say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// The variant each target chose, by target name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variants: BTreeMap<String, String>,
@@ -116,6 +121,15 @@ impl LockedPackage {
     /// `group:artifact:version`, the coordinate this entry locks.
     pub fn coordinate(&self) -> String {
         format!("{}:{}:{}", self.group, self.name, self.version)
+    }
+
+    /// The declaration this entry answers: its own coordinate, unless a variant
+    /// redirected here from another one.
+    pub fn declaration(&self) -> String {
+        self.selection
+            .as_ref()
+            .and_then(|selection| selection.from.clone())
+            .unwrap_or_else(|| self.coordinate())
     }
 
     /// What the package publishes. Absent in the file means
@@ -269,7 +283,7 @@ impl Lockfile {
         let coordinate = format!("{group}:{artifact}:{version}");
         self.package
             .iter()
-            .any(|p| p.coordinate() == coordinate || p.selection.as_ref().is_some_and(|s| s.from == coordinate))
+            .any(|p| p.coordinate() == coordinate || p.declaration() == coordinate)
     }
 
     /// Whether each declaration's placements cover the targets it resolves
@@ -284,8 +298,8 @@ impl Lockfile {
     /// Per declaration, and not per package: a package records a variant for
     /// the targets that reached it through variant selection, and carries the
     /// targets that reached it through another dependency's POM alongside
-    /// them. Which of the two a target took is not re-derivable from the file,
-    /// so asking a package to show a variant for every target it serves calls
+    /// them. Which of the two a target took is not re-derivable from a package
+    /// alone, so asking one to show a variant for every target it serves calls
     /// a current lockfile stale and re-resolves the graph on every build.
     pub fn covers_declarations(&self, declared: &[(String, Vec<String>)]) -> bool {
         declared
@@ -296,7 +310,7 @@ impl Lockfile {
     fn covers_declaration(&self, coordinate: &str, targets: &[String]) -> bool {
         let mut covered: BTreeSet<&str> = BTreeSet::new();
         for pkg in self.dependencies() {
-            if let Some(selection) = pkg.selection.as_ref().filter(|s| s.from == coordinate) {
+            if let Some(selection) = pkg.selection.as_ref().filter(|_| pkg.declaration() == coordinate) {
                 covered.extend(selection.variants.keys().map(String::as_str));
                 continue;
             }

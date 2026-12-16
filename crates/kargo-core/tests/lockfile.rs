@@ -608,7 +608,7 @@ fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
             targets: targets.iter().map(|t| (*t).to_string()).collect(),
             packaging: None,
             selection: (!variants.is_empty()).then(|| Selection {
-                from: "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string(),
+                from: Some("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0".to_string()),
                 variants: variants
                     .iter()
                     .map(|(target, variant)| ((*target).to_string(), (*variant).to_string()))
@@ -789,7 +789,7 @@ fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackag
         targets: targets.iter().map(|t| (*t).to_string()).collect(),
         packaging: None,
         selection: (!variants.is_empty()).then(|| Selection {
-            from: DECLARED.to_string(),
+            from: Some(DECLARED.to_string()),
             variants: variants
                 .iter()
                 .map(|t| ((*t).to_string(), "apiElements".to_string()))

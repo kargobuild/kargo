@@ -12,6 +12,9 @@ checksum = "86739675892fb1c17d6bd36d05347e89ff313957421bb01a45a743ce774e8e29"
 source = "https://repo.maven.apache.org/maven2"
 scope = "runtime"
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package.dependencies]]
 name = "stately-strict-jvm"
 group = "co.touchlab"
@@ -26,6 +29,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "runtime"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "stately-strict-jvm"
 group = "co.touchlab"
@@ -34,6 +40,9 @@ checksum = "581070db2802cbad81f6e6e2d9d2494835443153b314458d53aa43c68260c9fa"
 source = "https://repo.maven.apache.org/maven2"
 scope = "runtime"
 dependencies = []
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package]]
 name = "symbol-processing-api"
@@ -44,6 +53,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "ksp"
 dependencies = []
 
+[package.selection.variants]
+jvm = "apiElements"
+
 [[package]]
 name = "koin-annotations-jvm"
 group = "io.insert-koin"
@@ -51,6 +63,9 @@ version = "2.0.0"
 checksum = "d3f9061eac934f97faed58c02c36402bb8f9074e52ada0e75164c86ae98c2882"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "kotlin-stdlib"
@@ -64,6 +79,9 @@ version = "4.0.2"
 checksum = "7e86a0deb3513e97b2308e45003ee2167ff3e8a8aaa8db6ce6ebf44bfa0dbc3c"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "stately-concurrent-collections-jvm"
@@ -83,6 +101,9 @@ checksum = "236bdb73cd46dfde8270c1156c778bafbfdaddd6d2b28ff0b3593a1a8c58056f"
 source = "https://repo.maven.apache.org/maven2"
 scope = "ksp"
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package.dependencies]]
 name = "symbol-processing-api"
 group = "com.google.devtools.ksp"
@@ -95,6 +116,9 @@ version = "3.1.1"
 checksum = "7432556e4e00470eec67fa4ee98f37425ee2bb81cfbf4e23152f8bf31f6c0aaf"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "ktor-network-tls-jvm"
@@ -124,6 +148,9 @@ checksum = "f5f6157f23e60e9aa20a92d2b1b496d40ea0c5025e07c96f7812a605aaeea403"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package.dependencies]]
 name = "ktor-serialization-jvm"
 group = "io.ktor"
@@ -136,6 +163,9 @@ version = "3.1.1"
 checksum = "dc735206815a9dfa769c964d863b17f39d827155a959532ce717accba12ecd98"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "kotlinx-coroutines-slf4j"
@@ -171,6 +201,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-http-cio-jvm"
 group = "io.ktor"
@@ -178,6 +211,9 @@ version = "3.1.1"
 checksum = "65955fbec880f666ff30e5cdecc33e39ffd7c0b658c09da789494e8528c94c60"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "ktor-io-jvm"
@@ -198,6 +234,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-io-jvm"
 group = "io.ktor"
@@ -206,6 +245,9 @@ checksum = "318b916f47c85170af4bee9f0f4550b0e0edecacb5e1dc2c2829776c8d7bc9ab"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package]]
 name = "ktor-network-jvm"
@@ -216,6 +258,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-network-tls-jvm"
 group = "io.ktor"
@@ -223,6 +268,9 @@ version = "3.1.1"
 checksum = "2bcecdff77a8bf513f15ac22469944df6709bdee95e58d28e790e91334980bbc"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "ktor-utils-jvm"
@@ -238,6 +286,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-serialization-kotlinx-json-jvm"
 group = "io.ktor"
@@ -245,6 +296,9 @@ version = "3.1.1"
 checksum = "81db6e9b21696e057269eac1a1b644e871ce9e75a3da8e68053ab77397efc01b"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "kotlinx-serialization-json-io-jvm"
@@ -265,6 +319,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-sse-jvm"
 group = "io.ktor"
@@ -273,6 +330,9 @@ checksum = "f4ca14e8bcc93cb0df6b3c11851c80cde0ec4c532f3a27ddc4f6e17cdf5095f2"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package]]
 name = "ktor-utils-jvm"
@@ -283,6 +343,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-websocket-serialization-jvm"
 group = "io.ktor"
@@ -292,6 +355,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "ktor-websockets-jvm"
 group = "io.ktor"
@@ -300,6 +366,9 @@ checksum = "20daf0b5f7929d7b0b207f5630dd523d47182d251dcac533a9b19ca82406ebdb"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package]]
 name = "annotations"
@@ -318,6 +387,9 @@ checksum = "887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements"
+
 [[package]]
 name = "kotlin-test"
 group = "org.jetbrains.kotlin"
@@ -327,6 +399,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "test"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements"
+
 [[package]]
 name = "kotlinx-coroutines-core-jvm"
 group = "org.jetbrains.kotlinx"
@@ -334,6 +409,9 @@ version = "1.10.1"
 checksum = "069c5988633230e074ec0d39321ec3cdaa4547c49e90ba936c63d8fc91c8c00d"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "annotations"
@@ -349,6 +427,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "runtime"
 dependencies = []
 
+[package.selection.variants]
+jvm = "apiElements"
+
 [[package]]
 name = "kotlinx-coroutines-test-jvm"
 group = "org.jetbrains.kotlinx"
@@ -357,6 +438,9 @@ checksum = "ac3f456c9e25c3fc01542dc208655d0583cd37b5f72c35856267b74bd1664ab6"
 source = "https://repo.maven.apache.org/maven2"
 scope = "test"
 dependencies = []
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package]]
 name = "kotlinx-io-bytestring-jvm"
@@ -367,6 +451,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "kotlinx-io-core-jvm"
 group = "org.jetbrains.kotlinx"
@@ -375,6 +462,9 @@ checksum = "42523c80823d31ef59fae42c9252ef1d3b1189ca9d3cc3adfd402a29d063e6ff"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package]]
 name = "kotlinx-serialization-core-jvm"
@@ -385,6 +475,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "kotlinx-serialization-json-io-jvm"
 group = "org.jetbrains.kotlinx"
@@ -394,6 +487,9 @@ source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
 dependencies = []
 
+[package.selection.variants]
+jvm = "jvmApiElements-published"
+
 [[package]]
 name = "kotlinx-serialization-json-jvm"
 group = "org.jetbrains.kotlinx"
@@ -401,6 +497,9 @@ version = "1.8.0"
 checksum = "7b7c445880cef94dc464f4733da1b33b94bee78805041ea08ae06e8507e4620e"
 source = "https://repo.maven.apache.org/maven2"
 scope = "compile"
+
+[package.selection.variants]
+jvm = "jvmApiElements-published"
 
 [[package.dependencies]]
 name = "kotlinx-serialization-core-jvm"
