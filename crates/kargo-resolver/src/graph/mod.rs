@@ -165,8 +165,13 @@ impl Graph {
                     // and the variant that chose this coordinate is the one that
                     // redirected -- the other only confirms where it ended.
                     let redirected = reached_as.from.is_some();
-                    if recorded.from.is_none() {
+                    if recorded.from.is_none() && redirected {
                         recorded.from = reached_as.from;
+                        // Learning that it answers a declaration it did not
+                        // before is growth: the path that brought that comes
+                        // from another parent, under its own exclusions, and
+                        // only a reach that grew something replays a subtree.
+                        grew = true;
                     }
                     for (target, variant) in reached_as.variants {
                         grew |= keep(recorded.variants.entry(target), variant, redirected);

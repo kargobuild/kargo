@@ -151,6 +151,10 @@ async fn serve_split_names(server: &MockServer) {
     // that redirected.
     serve(server, "holder", "pom", pom("holder", "1.0.0", false, &["split-jvm"])).await;
 
+    // Reaches it through the redirect instead, so the edge the redirect's
+    // parent needs is this one's to gain.
+    serve(server, "holder2", "pom", pom("holder2", "1.0.0", false, &["split"])).await;
+
     serve(server, "split-jvm", "pom", pom("split-jvm", "1.0.0", true, &[])).await;
     serve(
         server,
@@ -675,6 +679,35 @@ z-holder = \"com.example:holder:1.0.0\"
         selection.from.as_deref(),
         Some("com.example:split:1.0.0"),
         "and the declaration nothing else in the file can answer for is still the one kept"
+    );
+}
+
+/// A node that learns it answers a declaration it did not before has grown,
+/// and `widen` links the parent and replays the subtree only for a reach that
+/// grew something. While an own-coordinate placement recorded no selection the
+/// adoption was a `None` to `Some`, which counted; recording one made it a
+/// field assignment, which did not, and the redirect's parent lost its edge.
+#[tokio::test]
+async fn a_redirect_into_a_placed_coordinate_still_links_its_parent() {
+    let server = repository().await;
+    // The keys place the redirect's target first, so the redirect arrives at a
+    // node that already carries a selection of its own.
+    let both = "
+[dependencies]
+a-target = \"com.example:split-jvm:1.0.0\"
+z-holder = \"com.example:holder2:1.0.0\"
+";
+
+    let result = resolve(&server, both).await.expect("every file is served");
+
+    let edges: Vec<&str> = artifact(&result, "holder2")
+        .dependencies
+        .iter()
+        .map(|dep| dep.artifact.as_str())
+        .collect();
+    assert!(
+        edges.contains(&"split-jvm"),
+        "the dependency `holder2` declared resolves to this coordinate, so the graph has to          carry the edge: {edges:?}"
     );
 }
 
