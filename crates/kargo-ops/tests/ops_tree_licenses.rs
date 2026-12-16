@@ -78,6 +78,7 @@ async fn repository() -> MockServer {
 
 fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
     ResolvedArtifact {
+        pom_fallback: false,
         group: group.into(),
         artifact: name.into(),
         version: version.into(),

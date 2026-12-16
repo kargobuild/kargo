@@ -28,6 +28,7 @@ fn resolution(artifacts: Vec<ResolvedArtifact>) -> ResolutionResult {
 
 fn artifact(group: &str, name: &str, version: &str) -> ResolvedArtifact {
     ResolvedArtifact {
+        pom_fallback: false,
         group: group.into(),
         artifact: name.into(),
         version: version.into(),
@@ -55,6 +56,7 @@ fn cache_jar(project: &Path, group: &str, name: &str, version: &str, content: &[
 
 fn locked(group: &str, name: &str, version: &str, checksum: Option<&str>) -> LockedPackage {
     LockedPackage {
+        pom_fallback: false,
         name: name.into(),
         group: group.into(),
         version: version.into(),

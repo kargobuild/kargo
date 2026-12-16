@@ -226,6 +226,17 @@ impl<'a> Walk<'a> {
         }
     }
 
+    // A POM carries the publisher's promise that a `.module` sits beside it, so
+    // a promise this run could not read is metadata that was unreachable rather
+    // than metadata that was never published -- which is the difference between
+    // a coordinate that had no variant to choose and one whose choice was lost.
+    fn fell_back_to_the_pom(&self, entry: &QueueEntry) -> bool {
+        let coordinate = entry.coord_key();
+        entry.selection.is_none()
+            && !self.modules.contains_key(&coordinate)
+            && self.poms.get(&coordinate).is_some_and(|pom| pom.gradle_metadata)
+    }
+
     fn visit(&mut self, entry: QueueEntry) {
         self.version_requests
             .entry(entry.key())
@@ -250,6 +261,7 @@ impl<'a> Walk<'a> {
             scope: entry.scope.clone(),
             packaging: self.packaging_of(&entry),
             targets: self.narrowed_targets(&entry),
+            pom_fallback: self.fell_back_to_the_pom(&entry),
             selection: Vec::from_iter(entry.selection.clone()),
         });
         self.link(&entry, node);

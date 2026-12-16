@@ -65,6 +65,7 @@ mod tests {
 
     fn locked(name: &str, scope: Option<&str>) -> LockedPackage {
         LockedPackage {
+            pom_fallback: false,
             name: name.into(),
             group: "com.example".into(),
             version: "1.0.0".into(),

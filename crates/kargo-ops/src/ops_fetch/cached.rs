@@ -247,6 +247,7 @@ mod tests {
             graph: kargo_resolver::graph::Graph::new(),
             conflicts: kargo_resolver::conflict::Report::default(),
             artifacts: vec![ResolvedArtifact {
+                pom_fallback: false,
                 group: "com.example".into(),
                 artifact: "lib".into(),
                 version: "1.0.0".into(),
@@ -430,6 +431,7 @@ checksum = \"deadbeef\"
             targets: Vec::new(),
             package: vec![
                 kargo_core::lockfile::LockedPackage {
+                    pom_fallback: false,
                     name: "guava".into(),
                     group: "com.google.guava".into(),
                     version: "33.0.0".into(),
@@ -442,6 +444,7 @@ checksum = \"deadbeef\"
                     selection: Vec::new(),
                 },
                 kargo_core::lockfile::LockedPackage {
+                    pom_fallback: false,
                     name: "no-checksum".into(),
                     group: "com.example".into(),
                     version: "1.0.0".into(),

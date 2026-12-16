@@ -31,6 +31,9 @@ pub struct ResolvedNode {
     /// What variant selection decided, one entry per declaration this
     /// coordinate answers.
     pub selection: Vec<kargo_core::lockfile::Selection>,
+    /// Whether the module metadata this coordinate's POM promised could not be
+    /// read, so the POM named the artifact instead.
+    pub pom_fallback: bool,
 }
 
 impl ResolvedNode {
@@ -162,6 +165,9 @@ impl Graph {
         let node = &mut self.graph[idx];
         let mut grew = false;
         if let Some(reached_as) = reach.selection {
+            // Something chose for this coordinate after all, so what an earlier
+            // path could not read is no longer what the file rests on.
+            node.pom_fallback = false;
             grew |= answer(&mut node.selection, reached_as);
         }
 

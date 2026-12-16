@@ -168,6 +168,25 @@ sent that target, which is why they are not merged into one table.
 The section is absent for everything a POM named by itself, which on Maven
 Central is still most things.
 
+### `pom-fallback`
+
+Written only when the module metadata a package's POM promised could not be
+read, so the POM named the artifact instead:
+
+```toml
+[[package]]
+name = "ktor-client-core"
+group = "io.ktor"
+version = "3.0.0"
+pom-fallback = true
+```
+
+The build goes ahead — the POM is enough to compile against — but the lockfile
+says the variant selection it describes never happened, so the next build asks
+again rather than treating an outage as the answer. A coordinate that publishes
+no module metadata at all never carries it: there was nothing to select, and
+nothing to ask again for.
+
 ### `[[package.dependencies]]`
 
 The edges of the graph, as `name`, `group`, and `version` triples pointing at

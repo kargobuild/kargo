@@ -19,6 +19,7 @@ fn write(path: &Path, content: &str) {
 
 fn locked(group: &str, name: &str) -> kargo_core::lockfile::LockedPackage {
     kargo_core::lockfile::LockedPackage {
+        pom_fallback: false,
         name: name.into(),
         group: group.into(),
         version: "1.0.0".into(),

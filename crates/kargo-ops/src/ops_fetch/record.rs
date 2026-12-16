@@ -49,6 +49,7 @@ pub fn resolution_to_lockfile_packages(
         .map(|a| {
             let coord_key = format!("{}:{}:{}", a.group, a.artifact, a.version);
             ResolvedPackageInfo {
+                pom_fallback: a.pom_fallback,
                 group: a.group.clone(),
                 artifact: a.artifact.clone(),
                 version: a.version.clone(),
@@ -102,6 +103,7 @@ mod tests {
 
     fn locked(name: &str, scope: &str, checksum: Option<&str>, source: Option<&str>) -> LockedPackage {
         LockedPackage {
+            pom_fallback: false,
             name: name.into(),
             group: "com.example".into(),
             version: "1.0.0".into(),
@@ -122,6 +124,7 @@ mod tests {
             artifacts: artifacts
                 .iter()
                 .map(|(name, scope)| kargo_resolver::resolver::ResolvedArtifact {
+                    pom_fallback: false,
                     group: "com.example".into(),
                     artifact: (*name).into(),
                     version: "1.0.0".into(),

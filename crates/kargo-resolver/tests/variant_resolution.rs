@@ -817,6 +817,7 @@ fn as_lockfile(result: &ResolutionResult) -> kargo_core::lockfile::Lockfile {
             .artifacts
             .iter()
             .map(|a| kargo_core::lockfile::ResolvedPackageInfo {
+                pom_fallback: a.pom_fallback,
                 group: a.group.clone(),
                 artifact: a.artifact.clone(),
                 version: a.version.clone(),
@@ -896,6 +897,7 @@ fn two_targets() -> String {
 
 fn recorded(name: &str, from: &str) -> kargo_core::lockfile::LockedPackage {
     kargo_core::lockfile::LockedPackage {
+        pom_fallback: false,
         name: name.to_string(),
         group: "com.example".to_string(),
         version: "1.0.0".to_string(),
@@ -1121,6 +1123,28 @@ lib = \"com.example:lib:1.0.0\"
         outcome.is_ok(),
         "a coordinate another declaration also answers must not hand this one a target it          placed elsewhere: {:?}",
         outcome.err().map(|e| format!("{e:?}"))
+    );
+}
+
+/// A POM that promises a `.module` beside it and a resolution that could not
+/// read one: the POM named the artifact, and the file has to say so, or the
+/// next build cannot tell this from a coordinate that never had a variant to
+/// choose and the fallback becomes permanent.
+#[tokio::test]
+async fn metadata_that_could_not_be_read_is_recorded_as_a_fallback() {
+    let outage = without_metadata().await;
+
+    let result = resolve_with(&outage, DECLARES_LIB, None)
+        .await
+        .expect("the POM is still served");
+
+    assert!(
+        artifact(&result, "lib").pom_fallback,
+        "the POM promised module metadata this resolution never got, which is not the same as a          coordinate that publishes none"
+    );
+    assert!(
+        !as_lockfile(&result).covers_declarations(&[("com.example:lib:1.0.0".to_string(), vec!["jvm".to_string()])]),
+        "so the lock it wrote is not current, and the next build asks again"
     );
 }
 

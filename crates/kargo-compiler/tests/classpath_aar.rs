@@ -13,6 +13,7 @@ const VERSION: &str = "1.7.0";
 
 fn locked(group: &str, name: &str, packaging: Option<&str>) -> LockedPackage {
     LockedPackage {
+        pom_fallback: false,
         name: name.to_string(),
         group: group.to_string(),
         version: VERSION.to_string(),

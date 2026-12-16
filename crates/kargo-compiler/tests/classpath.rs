@@ -29,6 +29,7 @@ fn cached_jar(root: &std::path::Path, group: &str, artifact: &str, version: &str
 
 fn locked(group: &str, name: &str, scope: &str) -> kargo_core::lockfile::LockedPackage {
     kargo_core::lockfile::LockedPackage {
+        pom_fallback: false,
         name: name.to_string(),
         group: group.to_string(),
         version: "1.0.0".to_string(),
