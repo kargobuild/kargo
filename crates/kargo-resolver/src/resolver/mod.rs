@@ -44,8 +44,8 @@ pub struct ResolvedArtifact {
     pub artifact: String,
     /// The version resolution settled on.
     pub version: String,
-    /// Every scope it was reached in.
-    pub scope: Vec<String>,
+    /// The scopes it was resolved in, by target where those differ.
+    pub scope: kargo_core::lockfile::Scopes,
     /// Packaging to record in the lockfile.
     pub packaging: String,
     /// URL of the repository it was found in, if that is known.
@@ -125,7 +125,7 @@ pub async fn resolve(request: &Request<'_>) -> miette::Result<ResolutionResult> 
 
     let root = ResolvedNode {
         pom_fallback: false,
-        scope: Vec::new(),
+        needs: Vec::new(),
         group: manifest.package.group.clone().unwrap_or_default(),
         artifact: manifest.package.name.clone(),
         version: manifest.package.version.clone(),
@@ -271,10 +271,21 @@ pub fn declarations(manifest: &Manifest) -> Vec<(String, Vec<String>)> {
 }
 
 /// Each declaration's coordinate and the scope it is declared in.
-pub fn declared_scopes(manifest: &Manifest) -> Vec<(String, String)> {
+pub fn declared_scopes(manifest: &Manifest) -> Vec<(String, kargo_core::lockfile::Need)> {
+    let project = declared_targets(manifest);
     collect_direct_deps(manifest)
         .into_iter()
-        .map(|declared| (declared.coord.to_string(), declared.scope))
+        .map(|declared| {
+            let targets = declared.targets(&project).iter().map(ToString::to_string).collect();
+            let coordinate = declared.coord.to_string();
+            (
+                coordinate,
+                kargo_core::lockfile::Need {
+                    scope: declared.scope,
+                    targets,
+                },
+            )
+        })
         .collect()
 }
 
@@ -343,7 +354,7 @@ fn build_artifact_list(graph: &Graph) -> Vec<ResolvedArtifact> {
             .collect();
 
         artifacts.push(ResolvedArtifact {
-            scope: node.scope.clone(),
+            scope: kargo_core::lockfile::Scopes::from_needs(&node.needs),
             group: node.group.clone(),
             artifact: node.artifact.clone(),
             version: node.version.clone(),

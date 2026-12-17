@@ -223,7 +223,7 @@ mod tests {
             version: version.to_string(),
             checksum: None,
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             dependencies: deps
@@ -265,7 +265,7 @@ mod tests {
                 version: "1.8.0".to_string(),
                 checksum: None,
                 source: None,
-                scope: Vec::new(),
+                scope: kargo_core::lockfile::Scopes::default(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],

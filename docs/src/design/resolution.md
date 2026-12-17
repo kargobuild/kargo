@@ -70,6 +70,11 @@ One package can be needed in several scopes at once: an annotation processor you
 code also compiles against is `ksp` and `compile` both. `Kargo.lock` records every
 scope a package was resolved in, and a build puts it on each of their classpaths.
 
+Targets can disagree about a package, too: one may compile against a library
+another only tests with. `Kargo.lock` records a scope per target where that
+happens, so the library stays off the compile classpath of the target that only
+asked to test with it.
+
 ## Exclusions
 
 ```toml

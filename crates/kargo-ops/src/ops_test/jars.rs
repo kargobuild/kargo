@@ -71,7 +71,7 @@ mod tests {
             version: "1.0.0".into(),
             checksum: None,
             source: None,
-            scope: scope.map(str::to_string).into_iter().collect(),
+            scope: kargo_core::lockfile::Scopes::Every(scope.map(str::to_string).into_iter().collect()),
             targets: vec![],
             packaging: None,
             dependencies: vec![],

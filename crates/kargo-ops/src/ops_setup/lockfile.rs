@@ -130,7 +130,7 @@ fn is_missing_from_cache(pkg: &LockedPackage, cache: &LocalCache) -> bool {
             "ksp" | "kapt" | crate::ops_fetch::DEV_SCOPE | kargo_core::lockfile::TOOL_SCOPE
         )
     };
-    if !pkg.scope.is_empty() && pkg.scope.iter().all(|scope| never_opened(scope)) {
+    if !pkg.scope.is_empty() && pkg.scopes().iter().all(|scope| never_opened(scope)) {
         return false;
     }
 
@@ -299,12 +299,58 @@ mod tests {
             version: "1.0.0".into(),
             checksum: checksum.map(str::to_string),
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
             selection: Vec::new(),
         }
+    }
+
+    /// A lockfile that records one scope per target answers a declaration for
+    /// the target it declares, and only for that one.
+    #[test]
+    fn a_target_the_file_records_no_scope_for_is_stale() {
+        let tmp = tempfile::tempdir().expect("a temp dir is available");
+        write(
+            &tmp.path().join("Kargo.toml"),
+            format!(
+                "{MANIFEST}[targets.jvm]
+
+[targets.ios-arm64]
+
+[target.jvm.dependencies]
+core = \"com.example:core:1.0.0\"
+
+[target.ios-arm64.dependencies]
+core = \"com.example:core:1.0.0\"
+"
+            )
+            .as_bytes(),
+        );
+        let lockfile_path = tmp.path().join("Kargo.lock");
+        write(
+            &lockfile_path,
+            b"kargo-version = \"0.1.0\"
+
+targets = [\"jvm\", \"ios-arm64\"]
+
+[[package]]
+name = \"core\"
+group = \"com.example\"
+version = \"1.0.0\"
+
+[package.scope]
+jvm = \"compile\"
+",
+        );
+        cache_jar(tmp.path(), "com.example", "core", "1.0.0");
+        let manifest = Manifest::from_path(&tmp.path().join("Kargo.toml")).expect("the fixture manifest is valid");
+
+        assert!(
+            resolving(tmp.path(), &manifest, &lockfile_path),
+            "iOS declares it too, and a file that records a scope for the JVM alone leaves iOS              nothing to compile against"
+        );
     }
 
     #[test]
@@ -536,7 +582,7 @@ scope = \"test\"
     fn a_processor_jar_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut processor = locked("room-compiler", None);
-        processor.scope = vec!["ksp".to_string()];
+        processor.scope = kargo_core::lockfile::Scopes::Every(vec!["ksp".to_string()]);
 
         assert!(
             !is_missing_from_cache(&processor, &cache),
@@ -548,7 +594,7 @@ scope = \"test\"
     fn a_processor_the_code_also_compiles_against_still_has_to_be_cached() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut processor = locked("room-compiler", None);
-        processor.scope = vec!["compile".to_string(), "ksp".to_string()];
+        processor.scope = kargo_core::lockfile::Scopes::Every(vec!["compile".to_string(), "ksp".to_string()]);
 
         assert!(
             is_missing_from_cache(&processor, &cache),
@@ -563,7 +609,7 @@ scope = \"test\"
     fn a_tool_jar_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut tool = locked("junit-platform-console-standalone", None);
-        tool.scope = vec![kargo_core::lockfile::TOOL_SCOPE.to_string()];
+        tool.scope = kargo_core::lockfile::Scopes::Every(vec![kargo_core::lockfile::TOOL_SCOPE.to_string()]);
 
         assert!(
             !is_missing_from_cache(&tool, &cache),
@@ -579,7 +625,7 @@ scope = \"test\"
     fn a_dev_dependency_missing_from_the_cache_is_not_a_stale_lockfile() {
         let cache = LocalCache::new(Path::new("nowhere"));
         let mut dev = locked("kotlin-test", None);
-        dev.scope = vec![crate::ops_fetch::DEV_SCOPE.to_string()];
+        dev.scope = kargo_core::lockfile::Scopes::Every(vec![crate::ops_fetch::DEV_SCOPE.to_string()]);
 
         assert!(
             !is_missing_from_cache(&dev, &cache),

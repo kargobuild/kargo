@@ -21,10 +21,11 @@ pub struct ResolvedNode {
     pub artifact: String,
     /// The one version resolution settled on.
     pub version: String,
-    /// Every scope the node was reached in. One for almost everything; more
-    /// when a coordinate is needed more than one way, such as a processor the
-    /// code also compiles against.
-    pub scope: Vec<String>,
+    /// What every path that reached the node needed it for. One need for
+    /// almost everything; more when a coordinate is needed more than one way,
+    /// such as a processor the code also compiles against, or a library one
+    /// target compiles against and another only tests with.
+    pub needs: Vec<kargo_core::lockfile::Need>,
     /// What the coordinate publishes.
     pub packaging: String,
     /// The targets that need it, when variant selection narrowed it to some
@@ -57,8 +58,8 @@ pub struct Reach {
     pub targets: Vec<String>,
     /// What variant selection decided on this path, if it decided anything.
     pub selection: Option<kargo_core::lockfile::Selection>,
-    /// The scope this path needs the node in.
-    pub scope: String,
+    /// What this path needs the node for.
+    pub need: kargo_core::lockfile::Need,
     /// Whether this path took the coordinate from a POM because the module
     /// metadata that POM promised could not be read.
     pub pom_fallback: bool,
@@ -177,13 +178,14 @@ impl Graph {
         if reach.pom_fallback && !node.selection.iter().any(answers_here) {
             node.pom_fallback = true;
         }
-        // A scope this node was not reached in before is growth: the path that
-        // brought it reaches the subtree under that scope, and a processor the
-        // code also compiles against needs both recorded rather than whichever
-        // arrived first.
-        if !node.scope.contains(&reach.scope) {
-            node.scope.push(reach.scope);
-            node.scope.sort();
+        // A need this node did not have before is growth: the path that brought
+        // it reaches the subtree that way, and a processor the code also
+        // compiles against needs both recorded rather than whichever arrived
+        // first.
+        if !node.needs.contains(&reach.need) {
+            node.needs.push(reach.need);
+            node.needs
+                .sort_by(|a, b| (&a.scope, &a.targets).cmp(&(&b.scope, &b.targets)));
             grew = true;
         }
 

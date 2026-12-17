@@ -53,16 +53,29 @@ impl Lockfile {
     /// classpath.
     ///
     /// [`is_up_to_date`]: Lockfile::is_up_to_date
-    pub fn covers_scopes(&self, declared: &[(String, String)]) -> bool {
-        declared
-            .iter()
-            .all(|(coordinate, scope)| self.records(coordinate, scope))
+    pub fn covers_scopes(&self, declared: &[(String, super::Need)]) -> bool {
+        declared.iter().all(|(coordinate, need)| self.records(coordinate, need))
     }
 
-    fn records(&self, coordinate: &str, scope: &str) -> bool {
+    /// Per target, since a package can be recorded in one scope for one target
+    /// and another for the next: a declaration under `[target.jvm.dependencies]`
+    /// is answered by what the file records for the JVM, whatever it records
+    /// beside it.
+    ///
+    /// Per target rather than per package, because one package need not answer
+    /// for all of them: a multiplatform declaration resolves to one artifact
+    /// per platform, each recording only its own targets, and asking any single
+    /// one to cover every target calls a current lockfile stale on every build.
+    fn records(&self, coordinate: &str, need: &super::Need) -> bool {
+        need.targets
+            .iter()
+            .all(|target| self.records_for(coordinate, target, &need.scope))
+    }
+
+    fn records_for(&self, coordinate: &str, target: &str, scope: &str) -> bool {
         self.package
             .iter()
-            .any(|pkg| pkg.answers(coordinate) && super::answers(&pkg.scopes(), scope))
+            .any(|pkg| pkg.answers(coordinate) && super::answers(&pkg.scopes_for(target), scope))
     }
 
     /// Whether each declaration's placements cover the targets it resolves

@@ -13,7 +13,7 @@ fn round_trip_serialize_deserialize() {
             version: "1.9.0".to_string(),
             checksum: Some("abc123".to_string()),
             source: Some("maven".to_string()),
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             dependencies: vec![LockedDependencyRef {
@@ -59,7 +59,7 @@ fn generate_sorted_lockfile() {
             group: "org.z".to_string(),
             artifact: "z-lib".to_string(),
             version: "1.0".to_string(),
-            scope: vec!["compile".to_string()],
+            scope: kargo_core::lockfile::Scopes::Every(vec!["compile".to_string()]),
             source: None,
             checksum: None,
             targets: vec![],
@@ -72,7 +72,7 @@ fn generate_sorted_lockfile() {
             group: "org.a".to_string(),
             artifact: "a-lib".to_string(),
             version: "2.0".to_string(),
-            scope: vec!["compile".to_string()],
+            scope: kargo_core::lockfile::Scopes::Every(vec!["compile".to_string()]),
             source: None,
             checksum: None,
             targets: vec![],
@@ -100,7 +100,7 @@ fn generate_round_trips_through_toml() {
             group: "org.example".to_string(),
             artifact: "lib".to_string(),
             version: "1.0".to_string(),
-            scope: vec!["compile".to_string()],
+            scope: kargo_core::lockfile::Scopes::Every(vec!["compile".to_string()]),
             source: Some("https://repo.maven.apache.org/maven2".to_string()),
             checksum: Some("abc123".to_string()),
             targets: vec!["jvm".to_string()],
@@ -122,6 +122,51 @@ fn generate_round_trips_through_toml() {
     );
 }
 
+/// A multiplatform declaration resolves to one artifact per platform, each
+/// recording only its own targets, so no single package answers for all of
+/// them.
+#[test]
+fn a_declaration_two_platform_artifacts_answer_between_them_is_covered() {
+    let file = "[[package]]
+name = \"lib-jvm\"
+group = \"com.example\"
+version = \"1.0\"
+targets = [\"jvm\", \"android\"]
+
+[package.selection]
+from = \"com.example:lib:1.0\"
+
+[package.scope]
+jvm = \"compile\"
+android = \"test\"
+
+[[package]]
+name = \"lib-apple\"
+group = \"com.example\"
+version = \"1.0\"
+targets = [\"ios-arm64\"]
+
+[package.selection]
+from = \"com.example:lib:1.0\"
+
+[package.scope]
+ios-arm64 = \"compile\"
+";
+    let lockfile: Lockfile = toml::from_str(file).expect("the fixture lockfile parses");
+    let declared = vec![(
+        "com.example:lib:1.0".to_string(),
+        kargo_core::lockfile::Need {
+            scope: "compile".to_string(),
+            targets: vec!["jvm".to_string(), "ios-arm64".to_string()],
+        },
+    )];
+
+    assert!(
+        lockfile.covers_scopes(&declared),
+        "the JVM artifact answers for the JVM and the Apple one for iOS, so asking either to          answer for both would re-resolve the graph on every build"
+    );
+}
+
 #[test]
 fn is_up_to_date_check() {
     let lf = Lockfile {
@@ -133,7 +178,7 @@ fn is_up_to_date_check() {
             version: "1.0".to_string(),
             checksum: None,
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -156,7 +201,7 @@ fn locked_version_lookup() {
             version: "1.0".to_string(),
             checksum: None,
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -183,7 +228,7 @@ fn a_lockfile_written_to_disk_reads_back_identically() {
             version: "2.3.0".into(),
             checksum: Some("abc123".into()),
             source: Some("https://repo.maven.apache.org/maven2".into()),
-            scope: vec!["compile".into()],
+            scope: kargo_core::lockfile::Scopes::Every(vec!["compile".into()]),
             targets: vec![],
             packaging: None,
             dependencies: vec![],
@@ -286,7 +331,7 @@ fn serializing_round_trips_through_a_string() {
             version: "1.0.0".into(),
             checksum: None,
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec!["jvm".into()],
             packaging: None,
             dependencies: vec![],
@@ -327,7 +372,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 version: "1.0.0".into(),
                 checksum: None,
                 source: None,
-                scope: Vec::new(),
+                scope: kargo_core::lockfile::Scopes::default(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -340,7 +385,7 @@ fn a_populated_lockfile_reports_its_package_count() {
                 version: "1.0.0".into(),
                 checksum: None,
                 source: None,
-                scope: Vec::new(),
+                scope: kargo_core::lockfile::Scopes::default(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -362,7 +407,7 @@ fn scoped(name: &str, scope: Option<&str>) -> LockedPackage {
         version: "1.0.0".to_string(),
         checksum: None,
         source: None,
-        scope: scope.map(str::to_string).into_iter().collect(),
+        scope: kargo_core::lockfile::Scopes::Every(scope.map(str::to_string).into_iter().collect()),
         targets: vec![],
         packaging: None,
         dependencies: vec![],
@@ -614,7 +659,7 @@ fn multiplatform(variants: &[(&str, &str)], targets: &[&str]) -> Lockfile {
             group: "org.jetbrains.kotlinx".to_string(),
             artifact: "kotlinx-coroutines-core-jvm".to_string(),
             version: "1.11.0".to_string(),
-            scope: vec!["compile".to_string()],
+            scope: kargo_core::lockfile::Scopes::Every(vec!["compile".to_string()]),
             source: None,
             checksum: None,
             targets: targets.iter().map(|t| (*t).to_string()).collect(),
@@ -809,7 +854,7 @@ fn a_lockfile_with_no_selections_covers_every_target() {
             version: "33.0.0-jre".into(),
             checksum: None,
             source: None,
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             targets: vec![],
             packaging: None,
             selection: Vec::new(),
@@ -874,7 +919,7 @@ fn placed(artifact: &str, targets: &[&str], variants: &[&str]) -> ResolvedPackag
         group: "org.jetbrains.kotlinx".to_string(),
         artifact: artifact.to_string(),
         version: "1.11.0".to_string(),
-        scope: vec!["compile".to_string()],
+        scope: kargo_core::lockfile::Scopes::Every(vec!["compile".to_string()]),
         source: None,
         checksum: None,
         targets: targets.iter().map(|t| (*t).to_string()).collect(),

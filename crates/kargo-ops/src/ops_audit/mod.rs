@@ -342,7 +342,7 @@ lib = \"com.example:lib:1.0.0\"
                 version: "1.0.0".into(),
                 checksum: None,
                 source: None,
-                scope: Vec::new(),
+                scope: kargo_core::lockfile::Scopes::default(),
                 targets: vec![],
                 packaging: None,
                 dependencies: vec![],
@@ -536,7 +536,7 @@ kotlin = \"2.3.0\"
     #[test]
     fn a_resolved_artifact_is_asked_about_by_coordinate() {
         let artifact = resolver::ResolvedArtifact {
-            scope: Vec::new(),
+            scope: kargo_core::lockfile::Scopes::default(),
             pom_fallback: false,
             group: "com.example".into(),
             artifact: "lib".into(),

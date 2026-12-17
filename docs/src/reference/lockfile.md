@@ -100,10 +100,34 @@ check after that is automatic.
 | `version` | string | The exact resolved version. |
 | `checksum` | string | `sha256:` or `sha1:` digest of the artifact. |
 | `source` | string | Repository URL the artifact came from. |
-| `scope` | string or list | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. A list where a package is needed more than one way, such as an annotation processor your code also compiles against: `scope = ["compile", "ksp"]`. |
+| `scope` | string, list or table | Resolved scope: `compile`, `runtime`, `provided`, `test`, `ksp`, `kapt`. `tool` marks a jar Kargo provisions for itself, such as the test launcher. A list where a package is needed more than one way, such as an annotation processor your code also compiles against: `scope = ["compile", "ksp"]`. A table keyed by target where the targets need it differently — see [`[package.scope]`](#packagescope). |
 | `targets` | list | Targets whose graph includes this package. Absent means all of them. |
 | `packaging` | string | What the package publishes, when that is not a jar: `aar` for an Android library. |
 | `pom-fallback` | bool | Present when Kargo could not read the package's Gradle module metadata and used its POM, which names one artifact for every platform. The next build retries it. |
+
+### `[package.scope]`
+
+A package one target compiles against while another only tests with gets a table
+instead of a scope, keyed by target name:
+
+```toml
+[[package]]
+name = "kotlinx-coroutines-test"
+group = "org.jetbrains.kotlinx"
+version = "1.9.0"
+
+[package.scope]
+jvm = "compile"
+ios-arm64 = "test"
+```
+
+Here the JVM target compiles against it and the iOS target only has it for tests,
+so it stays off the iOS compile classpath. A target the table does not name does not
+get the package at all.
+
+Each entry takes the same values the `scope` field does, so a target needed more than
+one way reads `jvm = ["compile", "ksp"]`. The table appears only where the targets
+disagree; where they all need a package the same way, `scope` says so once.
 
 ### `[package.selection]`
 
