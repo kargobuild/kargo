@@ -65,6 +65,7 @@ crates/kargo-ops/src/ops_fetch/prune.rs stale_artifacts
 crates/kargo-ops/src/ops_fetch/record.rs previous
 crates/kargo-ops/src/ops_fetch/tools.rs needed
 crates/kargo-ops/src/ops_fetch/verify.rs Checkable
+crates/kargo-ops/src/ops_lock.rs targets_moved
 crates/kargo-ops/src/ops_outdated.rs is_major_bump
 crates/kargo-ops/src/ops_run.rs derive_main_class
 crates/kargo-ops/src/ops_self.rs format_bytes
