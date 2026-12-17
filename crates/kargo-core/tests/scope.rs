@@ -162,6 +162,34 @@ fn a_target_the_table_does_not_name_needs_it_for_nothing() {
 }
 
 #[test]
+fn nothing_needed_it_anywhere_records_nothing() {
+    assert_eq!(
+        Scopes::from_needs(&[]),
+        Scopes::Every(Vec::new()),
+        "a package nothing needed is not a package every target needs for nothing"
+    );
+}
+
+#[test]
+fn a_table_that_names_no_target_survives_the_write() {
+    let none: Lockfile = toml::from_str(
+        "[[package]]
+name = \"core\"
+group = \"org.example\"
+version = \"1.0\"
+scope = {}
+",
+    )
+    .expect("an empty table parses");
+
+    let round_tripped: Lockfile = toml::from_str(&none.to_toml().expect("writes")).expect("what it writes it reads");
+    assert!(
+        round_tripped.package[0].scopes_for("jvm").is_empty(),
+        "dropping the table would read back as the default compile and put the package on a          classpath it was written to stay off"
+    );
+}
+
+#[test]
 fn no_scope_at_all_means_compile() {
     let bare: Lockfile =
         toml::from_str("[[package]]\nname = \"guava\"\ngroup = \"com.google.guava\"\nversion = \"33.0.0-jre\"\n")

@@ -57,6 +57,10 @@ impl Scopes {
 
         match agreed(&by_target) {
             Some(shared) => Self::Every(shared),
+            // Nothing needed it anywhere, which is not the same as a table that
+            // names no target: the first is a package with nothing recorded,
+            // and the second says every target needs it for nothing.
+            None if by_target.is_empty() => Self::Every(Vec::new()),
             None => Self::PerTarget(by_target),
         }
     }
@@ -91,11 +95,12 @@ impl Scopes {
     }
 
     /// Whether nothing is recorded, which the file omits the field for.
+    ///
+    /// A table always counts as recorded, empty or not: dropping it would read
+    /// back as the default `compile` and put the package on a classpath it was
+    /// written to stay off.
     pub fn is_empty(&self) -> bool {
-        match self {
-            Self::Every(scopes) => scopes.is_empty(),
-            Self::PerTarget(by_target) => by_target.is_empty(),
-        }
+        matches!(self, Self::Every(scopes) if scopes.is_empty())
     }
 }
 

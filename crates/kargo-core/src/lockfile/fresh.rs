@@ -61,14 +61,21 @@ impl Lockfile {
     /// and another for the next: a declaration under `[target.jvm.dependencies]`
     /// is answered by what the file records for the JVM, whatever it records
     /// beside it.
+    ///
+    /// Per target rather than per package, because one package need not answer
+    /// for all of them: a multiplatform declaration resolves to one artifact
+    /// per platform, each recording only its own targets, and asking any single
+    /// one to cover every target calls a current lockfile stale on every build.
     fn records(&self, coordinate: &str, need: &super::Need) -> bool {
-        self.package.iter().any(|pkg| {
-            pkg.answers(coordinate)
-                && need
-                    .targets
-                    .iter()
-                    .all(|target| super::answers(&pkg.scopes_for(target), &need.scope))
-        })
+        need.targets
+            .iter()
+            .all(|target| self.records_for(coordinate, target, &need.scope))
+    }
+
+    fn records_for(&self, coordinate: &str, target: &str, scope: &str) -> bool {
+        self.package
+            .iter()
+            .any(|pkg| pkg.answers(coordinate) && super::answers(&pkg.scopes_for(target), scope))
     }
 
     /// Whether each declaration's placements cover the targets it resolves

@@ -122,6 +122,51 @@ fn generate_round_trips_through_toml() {
     );
 }
 
+/// A multiplatform declaration resolves to one artifact per platform, each
+/// recording only its own targets, so no single package answers for all of
+/// them.
+#[test]
+fn a_declaration_two_platform_artifacts_answer_between_them_is_covered() {
+    let file = "[[package]]
+name = \"lib-jvm\"
+group = \"com.example\"
+version = \"1.0\"
+targets = [\"jvm\", \"android\"]
+
+[package.selection]
+from = \"com.example:lib:1.0\"
+
+[package.scope]
+jvm = \"compile\"
+android = \"test\"
+
+[[package]]
+name = \"lib-apple\"
+group = \"com.example\"
+version = \"1.0\"
+targets = [\"ios-arm64\"]
+
+[package.selection]
+from = \"com.example:lib:1.0\"
+
+[package.scope]
+ios-arm64 = \"compile\"
+";
+    let lockfile: Lockfile = toml::from_str(file).expect("the fixture lockfile parses");
+    let declared = vec![(
+        "com.example:lib:1.0".to_string(),
+        kargo_core::lockfile::Need {
+            scope: "compile".to_string(),
+            targets: vec!["jvm".to_string(), "ios-arm64".to_string()],
+        },
+    )];
+
+    assert!(
+        lockfile.covers_scopes(&declared),
+        "the JVM artifact answers for the JVM and the Apple one for iOS, so asking either to          answer for both would re-resolve the graph on every build"
+    );
+}
+
 #[test]
 fn is_up_to_date_check() {
     let lf = Lockfile {
