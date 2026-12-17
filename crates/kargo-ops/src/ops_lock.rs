@@ -1,6 +1,6 @@
 //! Operation: resolve all dependencies and regenerate Kargo.lock.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -65,7 +65,12 @@ fn targets_moved(previous: Option<&Lockfile>, now: &[String]) -> Option<String> 
     let before = previous
         .map(|lockfile| lockfile.targets.as_slice())
         .filter(|before| !before.is_empty())?;
-    (before != now).then(|| format!("covers {} (was {})", now.join(", "), before.join(", ")))
+    // Which targets, not the order they are listed in: a manifest key sorts by
+    // the spelling it was written in, so renaming `ios-x64` to the `iosX64` the
+    // parser accepts just as well reorders the list without changing what the
+    // resolution covered.
+    let covered = |targets: &[String]| -> BTreeSet<String> { targets.iter().cloned().collect() };
+    (covered(before) != covered(now)).then(|| format!("covers {} (was {})", now.join(", "), before.join(", ")))
 }
 
 /// Force re-resolve all dependencies and regenerate `Kargo.lock`.
@@ -195,6 +200,19 @@ mod tests {
         let moved = targets_moved(Some(&covering(&["jvm", "android"])), &names(&["jvm"]));
 
         assert_eq!(moved.as_deref(), Some("covers jvm (was jvm, android)"));
+    }
+
+    #[test]
+    fn the_same_targets_in_another_order_are_not_news() {
+        let moved = targets_moved(
+            Some(&covering(&["ios-x64", "ios-simulator-arm64"])),
+            &names(&["ios-simulator-arm64", "ios-x64"]),
+        );
+
+        assert_eq!(
+            moved, None,
+            "a manifest key sorts by its own spelling, so renaming a target to the other name              the parser takes reorders the list while covering the same targets"
+        );
     }
 
     #[test]
