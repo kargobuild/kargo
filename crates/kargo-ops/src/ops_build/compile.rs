@@ -22,7 +22,7 @@ use super::Phase;
 
 /// Output from the compilation phase: the units the build described, and what
 /// became of each.
-pub(super) struct CompilationOutput {
+pub(crate) struct CompilationOutput {
     /// Every main unit, in compile order. Packaging reads its resource roots
     /// and output directories off these.
     pub(super) units: Vec<CompilationUnit>,
@@ -75,7 +75,7 @@ pub(super) fn run_main_compilation(phase: Phase<'_>) -> miette::Result<Compilati
         ..phase
     };
 
-    let outcomes = job_queue::run(&plan, phase.ctx.config.build.jobs as usize, |unit| {
+    let outcomes = job_queue::run(&plan, phase.ctx.config.build.jobs as usize, |_, unit| {
         compile_if_stale(compiling, unit)
     })?;
 
@@ -90,11 +90,11 @@ pub(super) fn run_main_compilation(phase: Phase<'_>) -> miette::Result<Compilati
 // compiler is launched.
 fn plan(phase: Phase<'_>) -> miette::Result<unit_graph::Plan> {
     let ctx = phase.ctx;
-    unit_graph::UnitGraph::of(units::assemble_units(phase)?, |set| {
+    unit_graph::UnitGraph::of(units::assemble_units(phase)?, |unit| {
         ctx.discovered
-            .main_ancestors_of(set, ctx.target)
+            .main_ancestors_of(&unit.name, ctx.target)
             .iter()
-            .map(|ancestor| ancestor.name.clone())
+            .map(|ancestor| unit_graph::key_of(unit.target, &ancestor.name))
             .collect()
     })
     .plan()
@@ -107,7 +107,7 @@ pub(super) struct Done {
     pub(super) incremental: bool,
 }
 
-fn compile_if_stale(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<Done> {
+pub(super) fn compile_if_stale(phase: Phase<'_>, unit: &CompilationUnit) -> miette::Result<Done> {
     bring_up_to_date(phase, unit).map_err(|report| blamed_on(report, &unit.name))
 }
 
@@ -306,7 +306,7 @@ fn compile_generated_java(phase: Phase<'_>, unit: &CompilationUnit) -> miette::R
             java_source_dir: &kapt_sources,
             classes_dir: &unit.output_dir,
             classpath: &unit.classpath,
-            java_target: &ctx.preflight.java_target,
+            java_target: &unit.java_target,
         })?;
     }
 

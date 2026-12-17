@@ -15,7 +15,9 @@ mod lockfile;
 mod preflight;
 
 pub use lockfile::{ensure_lockfile, lockfile_is_current};
-pub use preflight::{preflight, preflight_summary_lines, print_preflight_summary, PreflightResult};
+pub use preflight::{
+    java_target_for, load_manifest, preflight, preflight_summary_lines, print_preflight_summary, PreflightResult,
+};
 
 use std::path::Path;
 

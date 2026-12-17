@@ -12,8 +12,10 @@ mod ap_cache;
 mod backend;
 mod buildconfig;
 mod compile;
+mod fanout;
 mod package;
 pub(crate) mod progress;
+mod schedule;
 mod units;
 
 use std::path::{Path, PathBuf};
@@ -29,6 +31,7 @@ use kargo_util::ui;
 
 use crate::ops_setup;
 
+pub use fanout::{build_all, Built, Skip};
 pub use units::detect_compiler_plugins;
 pub(crate) use units::{assemble_flat_unit, progress_message};
 
@@ -57,6 +60,9 @@ pub struct BuildResult {
     pub target: KotlinTarget,
     /// The profile that was built.
     pub profile_name: String,
+    /// The release this target's classes were emitted at, which its test units
+    /// have to match.
+    pub java_target: String,
     /// Root of this target and profile's build output.
     pub build_dir: PathBuf,
     /// The units that were compiled, in compile order. Each owns the
@@ -265,6 +271,7 @@ pub async fn build(project_dir: &Path, opts: &BuildOptions) -> miette::Result<Bu
 fn result_of(ctx: crate::BuildContext, main_units: Vec<CompilationUnit>, output_jar: Option<PathBuf>) -> BuildResult {
     BuildResult {
         target: ctx.target,
+        java_target: ctx.java_target,
         profile_name: ctx.profile_name,
         build_dir: ctx.build_dir,
         main_units,
@@ -490,6 +497,7 @@ mod tests {
 
             BuildContext {
                 project_dir: root.to_path_buf(),
+                java_target: "21".to_string(),
                 manifest,
                 lockfile: Lockfile {
                     targets: Vec::new(),

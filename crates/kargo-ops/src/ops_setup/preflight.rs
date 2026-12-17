@@ -16,15 +16,23 @@ use kargo_toolchain::version::KotlinVersion;
 use kargo_util::errors::KargoError;
 use kargo_util::ui;
 
+use kargo_core::target::KotlinTarget;
+
 use super::load_config;
 
 /// Result of a successful preflight check.
+#[derive(Clone)]
 pub struct PreflightResult {
     /// The Kotlin compiler the build will run.
     pub toolchain: ToolchainPaths,
     /// The JDK it will run on, which satisfies `java_target`.
     pub jdk: sdk::JdkInfo,
-    /// The release the bytecode targets, from `java-target` or the default.
+    /// The highest release any target asks for, which is what the JDK has to
+    /// satisfy.
+    ///
+    /// Not what any target's bytecode is emitted at: that is per target, and
+    /// a unit compiled at this instead would emit an Android target's release
+    /// into a JVM target's classes. [`java_target_for`] answers for one target.
     pub java_target: String,
     /// Present only when a target needs it.
     pub android_sdk: Option<sdk::AndroidSdkInfo>,
@@ -45,22 +53,25 @@ pub struct PreflightResult {
 /// `KargoError::Manifest` if the manifest cannot be read, and
 /// `KargoError::MissingTool` naming the JDK, Android SDK or Xcode that is
 /// absent -- or, for a JDK that is present but too old, the one that is there.
-pub async fn preflight(project_dir: &Path) -> miette::Result<PreflightResult> {
+pub async fn preflight(project_dir: &Path, building: &[KotlinTarget]) -> miette::Result<PreflightResult> {
     let manifest = load_manifest(project_dir)?;
     let config = load_config();
     let configured_jdk = config.toolchain.jdk.as_deref();
-    let java_target = declared_java_target(&manifest);
+    let java_target = required_release(&manifest);
     let required: u32 = java_target.parse().unwrap_or(21);
 
     let toolchain = require_toolchain(&manifest, &config).await?;
     let jdk = require_jdk(
         sdk::discover_jdk_for_target(configured_jdk, required),
         configured_jdk,
-        java_target,
+        &java_target,
     )?;
-    let android = match manifest.targets.get("android") {
-        Some(target) => Some(require_android(sdk::discover_android_sdk(), target.compile_sdk)?),
-        None => None,
+    let android = match building.contains(&KotlinTarget::Android) {
+        true => {
+            let declared = manifest.targets.get("android").and_then(|target| target.compile_sdk);
+            Some(require_android(sdk::discover_android_sdk(), declared)?)
+        }
+        false => None,
     };
 
     Ok(PreflightResult {
@@ -68,28 +79,51 @@ pub async fn preflight(project_dir: &Path) -> miette::Result<PreflightResult> {
         jdk,
         android_platform: android.as_ref().map(|(_, platform)| platform.clone()),
         android_sdk: android.map(|(info, _)| info),
-        xcode: match wants_apple(&manifest) {
+        xcode: match needs_xcode(building) {
             true => Some(require_xcode(sdk::discover_xcode())?),
             false => None,
         },
-        java_target: java_target.to_string(),
+        java_target,
     })
 }
 
-// The first target to declare one decides; 21 when none does.
-fn declared_java_target(manifest: &Manifest) -> &str {
+/// The release a target compiles at when it declares none.
+const PROJECT_DEFAULT: &str = "21";
+
+/// The `java-target` `target` compiles at: its own, else the project default.
+///
+/// Per target because it is declared per target. One value for the whole
+/// project emitted every target's classes at whichever release was found
+/// first, so a JVM target beside an Android one at 21 produced bytecode a
+/// JVM 17 runtime cannot load.
+pub fn java_target_for(manifest: &Manifest, target: KotlinTarget) -> String {
     manifest
         .targets
-        .values()
-        .find_map(|target| target.java_target.as_deref())
-        .unwrap_or("21")
+        .iter()
+        .find(|(name, _)| KotlinTarget::parse(name) == Some(target))
+        .and_then(|(_, declared)| declared.java_target.clone())
+        .unwrap_or_else(|| PROJECT_DEFAULT.to_string())
 }
 
-fn wants_apple(manifest: &Manifest) -> bool {
+// The highest release any target asks for, since one JDK compiles them all and
+// a JDK that can emit 21 can emit 17. Each target's effective release, not only
+// the declared ones: a target that declares nothing still compiles at the
+// default, and a JDK 17 would emit classes it cannot then run.
+fn required_release(manifest: &Manifest) -> String {
     manifest
         .targets
         .keys()
-        .any(|name| name.starts_with("ios") || name.starts_with("macos"))
+        .filter_map(|name| KotlinTarget::parse(name))
+        .map(|target| java_target_for(manifest, target))
+        .max_by_key(|release| release.parse::<u32>().unwrap_or(0))
+        .unwrap_or_else(|| PROJECT_DEFAULT.to_string())
+}
+
+// Asked of the targets being built rather than of every target declared, and by
+// what a target is rather than what its key starts with: `tvos` and `watchos`
+// names never matched the prefixes this replaced.
+fn needs_xcode(building: &[KotlinTarget]) -> bool {
+    building.iter().any(KotlinTarget::is_apple)
 }
 
 async fn require_toolchain(manifest: &Manifest, config: &config::Global) -> miette::Result<ToolchainPaths> {
@@ -226,7 +260,17 @@ pub fn preflight_summary_lines(result: &PreflightResult) -> Vec<String> {
     lines
 }
 
-fn load_manifest(project_dir: &Path) -> miette::Result<Manifest> {
+/// The project's manifest, found here or in a parent.
+///
+/// The one reader for every step that needs the manifest before the build
+/// context exists, so that a directory holding no project refuses the same way
+/// whichever step looks first.
+///
+/// # Errors
+///
+/// `KargoError::Toolchain` when no ancestor holds a `Kargo.toml`, and whatever
+/// parsing reports.
+pub fn load_manifest(project_dir: &Path) -> miette::Result<Manifest> {
     let manifest_path = kargo_util::fs::find_ancestor_with(project_dir, "Kargo.toml")
         .map(|d| d.join("Kargo.toml"))
         .ok_or_else(|| KargoError::Toolchain {
@@ -310,24 +354,84 @@ mod tests {
     }
 
     #[test]
-    fn the_java_target_comes_from_the_first_target_that_declares_one() {
-        let declared = manifest("[targets.jvm]\njava-target = \"17\"\n");
+    fn each_target_compiles_at_its_own_declared_release() {
+        let split = manifest(
+            "[targets.jvm]
+java-target = \"17\"
 
-        assert_eq!(declared_java_target(&declared), "17");
+[targets.android]
+java-target = \"21\"
+",
+        );
+
         assert_eq!(
-            declared_java_target(&manifest("[targets.jvm]\n")),
+            java_target_for(&split, KotlinTarget::Jvm),
+            "17",
+            "one value for the project emitted JVM classes at Android's release, which a JVM 17              runtime cannot load"
+        );
+        assert_eq!(java_target_for(&split, KotlinTarget::Android), "21");
+        assert_eq!(
+            java_target_for(
+                &manifest(
+                    "[targets.jvm]
+"
+                ),
+                KotlinTarget::Jvm
+            ),
             "21",
-            "a project that says nothing targets the default release"
+            "a target that says nothing compiles at the default release"
         );
     }
 
     #[test]
-    fn an_apple_target_is_recognised_by_its_name() {
-        assert!(wants_apple(&manifest("[targets.iosArm64]\n")), "iosArm64 needs Xcode");
-        assert!(wants_apple(&manifest("[targets.macosX64]\n")), "macosX64 needs Xcode");
+    fn the_jdk_has_to_satisfy_the_highest_release_any_target_asks_for() {
+        let split = manifest(
+            "[targets.jvm]
+java-target = \"17\"
+
+[targets.android]
+java-target = \"21\"
+",
+        );
+
+        assert_eq!(
+            required_release(&split),
+            "21",
+            "one JDK compiles every target, and the one that can emit 21 can emit 17"
+        );
+    }
+
+    #[test]
+    fn a_target_that_declares_no_release_still_counts_at_the_default() {
+        let partial = manifest(
+            "[targets.android]
+java-target = \"17\"
+
+[targets.jvm]
+",
+        );
+
+        assert_eq!(
+            required_release(&partial),
+            "21",
+            "the JVM target compiles at the default, so a JDK 17 would emit classes it cannot              then run"
+        );
+    }
+
+    #[test]
+    fn xcode_is_required_by_the_apple_targets_being_built() {
+        assert!(needs_xcode(&[KotlinTarget::IosArm64]), "iosArm64 needs Xcode");
         assert!(
-            !wants_apple(&manifest("[targets.jvm]\n[targets.android]\n")),
+            needs_xcode(&[KotlinTarget::WatchosArm64]),
+            "and so does watchosArm64, which the name prefixes this replaced never matched"
+        );
+        assert!(
+            !needs_xcode(&[KotlinTarget::Jvm, KotlinTarget::Android]),
             "a JVM and Android project must not require Xcode to build"
+        );
+        assert!(
+            !needs_xcode(&[KotlinTarget::Jvm]),
+            "nor must a project that declares an Apple target it is not building, which is              every such project on a host that cannot build one"
         );
     }
 

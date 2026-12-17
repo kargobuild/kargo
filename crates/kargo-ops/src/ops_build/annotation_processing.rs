@@ -128,7 +128,7 @@ fn run_ksp_pass(
             ksp,
             &ap,
             &plugins::KspInvocation {
-                java_target: &ctx.preflight.java_target,
+                java_target: &ctx.java_target,
                 module_name: &ctx.manifest.package.name,
                 options: &ctx.manifest.ksp_options,
                 changed_sources: changed_files,
@@ -158,12 +158,7 @@ fn ksp_label(ksp: &plugins::KspToolchain, incremental: bool) -> &'static str {
 fn run_kapt(phase: Phase<'_>, ap: plugins::ApContext<'_>) -> miette::Result<()> {
     let ctx = phase.ctx;
     let generated = progress::during(phase, "Running KAPT annotation processing...", || {
-        plugins::run_kapt_pass(
-            &ap,
-            &ctx.profile,
-            &ctx.manifest.kapt_options,
-            &ctx.preflight.java_target,
-        )
+        plugins::run_kapt_pass(&ap, &ctx.profile, &ctx.manifest.kapt_options, &ctx.java_target)
     })?;
     if generated && !phase.opts.quiet {
         ui::status("Running", "KAPT annotation processing");

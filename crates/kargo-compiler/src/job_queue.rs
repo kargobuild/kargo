@@ -28,7 +28,7 @@ use crate::unit_graph::Plan;
 pub fn run<T, F>(plan: &Plan, jobs: usize, compile: F) -> miette::Result<Vec<T>>
 where
     T: Send,
-    F: Fn(&CompilationUnit) -> miette::Result<T> + Sync,
+    F: Fn(usize, &CompilationUnit) -> miette::Result<T> + Sync,
 {
     if plan.is_empty() {
         return Ok(Vec::new());
@@ -92,7 +92,7 @@ impl<T: Send> Queue<T> {
 
     fn work<F>(&self, plan: &Plan, compile: &F)
     where
-        F: Fn(&CompilationUnit) -> miette::Result<T>,
+        F: Fn(usize, &CompilationUnit) -> miette::Result<T>,
     {
         while let Some(at) = self.next() {
             // Reported through a guard rather than directly, so that a unit
@@ -107,7 +107,7 @@ impl<T: Send> Queue<T> {
                 at,
                 outcome: None,
             };
-            dispatched.outcome = Some(compile(&plan.units()[at]));
+            dispatched.outcome = Some(compile(at, &plan.units()[at]));
         }
     }
 
