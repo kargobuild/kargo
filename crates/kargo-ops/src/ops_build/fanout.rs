@@ -104,7 +104,7 @@ fn select(manifest: &Manifest, requested: Option<&str>) -> miette::Result<Select
         building: Vec::new(),
         skipped: Vec::new(),
     };
-    for target in crate::context::declared_targets(manifest) {
+    for target in crate::context::declared_targets(manifest)? {
         match skip_reason(target) {
             Some(why) => selection.skipped.push((target, why)),
             None => selection.building.push(target),
@@ -158,11 +158,17 @@ pub async fn build_all(project_dir: &Path, opts: &BuildOptions) -> miette::Resul
         ui::status_info("Offline", "resolving from the local cache only");
     }
 
-    let shared = crate::context::Shared::load(project_dir, opts.profile.as_deref(), opts.release).await?;
-    let selection = select(&shared.manifest, opts.target.as_deref())?;
+    // The manifest decides the targets and the targets decide which SDKs have
+    // to be there, so selection comes first: a project declaring an iOS target
+    // on a host with no Xcode still builds its JVM one.
+    let manifest = crate::ops_setup::load_manifest(project_dir)?;
+    let selection = select(&manifest, opts.target.as_deref())?;
     if !opts.quiet {
         selection.report();
     }
+
+    let shared =
+        crate::context::Shared::load(project_dir, opts.profile.as_deref(), opts.release, &selection.building).await?;
     if opts.verbose {
         crate::ops_setup::print_preflight_summary(&shared.preflight);
         ui::blank();
@@ -250,7 +256,15 @@ fn compile_each(ready: Vec<Ready>, opts: &BuildOptions, start: Instant) -> miett
             &compilation.units,
             &units::resource_roots(phase.ctx),
             compilation.compiled(),
-        )?;
+        )
+        // Every target that has not been packaged yet, not just this one: the
+        // ones behind it keep the marker their last build left, and a retry
+        // would read that as a jar already holding what was just compiled.
+        .inspect_err(|_| {
+            for behind in phases.iter().skip(jars.len()) {
+                package::invalidate(behind.ctx);
+            }
+        })?;
         if !opts.quiet {
             report_outcome(*phase, compilation, jar.as_deref(), start.elapsed());
         }
@@ -352,6 +366,22 @@ mod tests {
         assert!(
             refused.is_err(),
             "the usual cause is a typo, and building the JVM instead hides it"
+        );
+    }
+
+    #[test]
+    fn a_target_key_that_is_not_a_target_is_refused() {
+        let refused = select(
+            &manifest(
+                "[targets.jmv]
+",
+            ),
+            None,
+        );
+
+        assert!(
+            refused.is_err(),
+            "dropping the key would build for the JVM and report success, with the typo still              in the file"
         );
     }
 

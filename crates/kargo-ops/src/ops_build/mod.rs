@@ -493,6 +493,7 @@ mod tests {
 
             BuildContext {
                 project_dir: root.to_path_buf(),
+                java_target: "21".to_string(),
                 manifest,
                 lockfile: Lockfile {
                     targets: Vec::new(),

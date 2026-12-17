@@ -1,6 +1,6 @@
 # Building and Running
 
-> **Status:** 🟢 Implemented for one target per invocation, with incremental compilation and the local build cache. 🟡 `--flavor`, `--variant`, and `--all-variants` are accepted but currently ignored. See [Implementation Status](../status.md).
+> **Status:** 🟢 Implemented, with incremental compilation and the local build cache. 🟡 `--flavor`, `--variant`, and `--all-variants` are accepted but currently ignored. See [Implementation Status](../status.md).
 
 ## The four commands
 
@@ -216,7 +216,7 @@ Read it as a triage tool:
 
 ## Building for several targets
 
-Today, one target per invocation:
+One command covers every target the project declares; `--target` narrows it to one:
 
 ```bash
 kargo build                 # every target the project declares

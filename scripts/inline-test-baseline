@@ -73,7 +73,7 @@ crates/kargo-ops/src/ops_self.rs format_bytes
 crates/kargo-ops/src/ops_self_update/mod.rs extract_binary
 crates/kargo-ops/src/ops_self_update/replace.rs install_failed
 crates/kargo-ops/src/ops_setup/lockfile.rs verify_cached_checksums
-crates/kargo-ops/src/ops_setup/preflight.rs load_manifest
+crates/kargo-ops/src/ops_setup/preflight.rs require_jdk
 crates/kargo-ops/src/ops_test/compile.rs test_runtime_jars
 crates/kargo-ops/src/ops_test/discovery.rs derive_test_class_name
 crates/kargo-ops/src/ops_test/jars.rs missing_dev_jars

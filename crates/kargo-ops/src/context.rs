@@ -48,6 +48,9 @@ pub struct BuildContext {
     pub generated_dir: PathBuf,
     /// The JARs to compile against, by scope.
     pub classpath: Classpath,
+    /// The `-jvm-target` this target's classes are emitted at, from its own
+    /// `java-target` or the project default.
+    pub java_target: String,
     /// The `KARGO_*` variables a build script or compiler plugin can read.
     pub env: BuildEnv,
     /// The source sets found on disk.
@@ -86,8 +89,16 @@ impl Shared {
     /// `KargoError::Manifest` if there is no readable `Kargo.toml`, and
     /// whatever the lockfile and preflight steps report about a missing
     /// toolchain, SDK or dependency.
-    pub async fn load(project_dir: &Path, profile: Option<&str>, release: bool) -> miette::Result<Self> {
-        let preflight = crate::ops_setup::preflight(project_dir).await?;
+    pub async fn load(
+        project_dir: &Path,
+        profile: Option<&str>,
+        release: bool,
+        building: &[KotlinTarget],
+    ) -> miette::Result<Self> {
+        // After the targets are chosen, not before: an SDK is required for the
+        // targets being built, and a project that declares an iOS target this
+        // host cannot build still builds its JVM one.
+        let preflight = crate::ops_setup::preflight(project_dir, building).await?;
         crate::ops_setup::ensure_lockfile(project_dir).await?;
 
         let manifest = Manifest::from_path(&project_dir.join("Kargo.toml"))?;
@@ -131,8 +142,9 @@ impl BuildContext {
         profile: Option<&str>,
         release: bool,
     ) -> miette::Result<Self> {
-        let shared = Shared::load(project_dir, profile, release).await?;
-        let target = shared.requested(target)?;
+        let manifest = crate::ops_setup::load_manifest(project_dir)?;
+        let target = requested_target(&manifest, target)?;
+        let shared = Shared::load(project_dir, profile, release, &[target]).await?;
         Self::for_target(&shared, target)
     }
 
@@ -159,6 +171,7 @@ impl BuildContext {
         });
 
         Ok(BuildContext {
+            java_target: crate::ops_setup::java_target_for(&shared.manifest, target),
             classpath: classpath::assemble(&shared.project_dir, target, &shared.lockfile),
             profile: resolved_profile(&shared.manifest, &shared.profile_name),
             build_dir: dirs.build,
@@ -182,16 +195,28 @@ impl BuildContext {
 ///
 /// A manifest that declares none builds for the JVM, which is what a
 /// single-target project is without having to say so.
-pub fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
-    let found: Vec<KotlinTarget> = manifest
+///
+/// # Errors
+///
+/// `KargoError::Manifest` naming a key that is not a Kotlin target. Dropping it
+/// instead would leave `[targets.jmv]` building for the JVM and reporting
+/// success, with the typo still in the file.
+pub fn declared_targets(manifest: &Manifest) -> miette::Result<Vec<KotlinTarget>> {
+    if manifest.targets.is_empty() {
+        return Ok(vec![KotlinTarget::Jvm]);
+    }
+    manifest
         .targets
         .keys()
-        .filter_map(|name| KotlinTarget::parse(name))
-        .collect();
-    match found.is_empty() {
-        true => vec![KotlinTarget::Jvm],
-        false => found,
+        .map(|name| KotlinTarget::parse(name).ok_or_else(|| not_a_target(name)))
+        .collect()
+}
+
+fn not_a_target(name: &str) -> miette::Report {
+    KargoError::Manifest {
+        message: format!("unknown target `{name}` in [targets]"),
     }
+    .into()
 }
 
 /// The target `name` refers to, which the project has to declare.
@@ -204,7 +229,7 @@ pub fn declared_targets(manifest: &Manifest) -> Vec<KotlinTarget> {
 /// `KargoError::Manifest` listing what the project does declare, since the
 /// usual cause is a typo or a target that was never added.
 pub fn declared_target(manifest: &Manifest, name: &str) -> miette::Result<KotlinTarget> {
-    let declared = declared_targets(manifest);
+    let declared = declared_targets(manifest)?;
     KotlinTarget::parse(name)
         .filter(|target| declared.contains(target))
         .ok_or_else(|| {
@@ -226,7 +251,10 @@ pub fn declared_target(manifest: &Manifest, name: &str) -> miette::Result<Kotlin
 fn requested_target(manifest: &Manifest, requested: Option<&str>) -> miette::Result<KotlinTarget> {
     match requested {
         Some(name) => declared_target(manifest, name),
-        None => Ok(declared_targets(manifest).first().copied().unwrap_or(KotlinTarget::Jvm)),
+        None => Ok(declared_targets(manifest)?
+            .first()
+            .copied()
+            .unwrap_or(KotlinTarget::Jvm)),
     }
 }
 
