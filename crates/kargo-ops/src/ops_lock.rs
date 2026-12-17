@@ -55,6 +55,19 @@ fn cached_checksums(result: &resolver::ResolutionResult, cache: &LocalCache) -> 
     })
 }
 
+// What a reader cannot get from "Resolved N dependencies", which is the same
+// line whether the target list moved or not: adding a target changes what
+// resolution produces without changing how much of it there is.
+//
+// A file written before the target set was recorded says nothing rather than
+// saying "no targets", so there is nothing to have moved and nothing to report.
+fn targets_moved(previous: Option<&Lockfile>, now: &[String]) -> Option<String> {
+    let before = previous
+        .map(|lockfile| lockfile.targets.as_slice())
+        .filter(|before| !before.is_empty())?;
+    (before != now).then(|| format!("covers {} (was {})", now.join(", "), before.join(", ")))
+}
+
 /// Force re-resolve all dependencies and regenerate `Kargo.lock`.
 ///
 /// # Errors
@@ -131,7 +144,9 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
         },
     )?);
 
-    let lockfile = Lockfile::generate(lock_packages, resolver::target_names(&manifest));
+    let targets = resolver::target_names(&manifest);
+    let moved = targets_moved(existing.as_ref(), &targets);
+    let lockfile = Lockfile::generate(lock_packages, targets);
     lockfile.write_to(&lockfile_path)?;
 
     status(
@@ -142,6 +157,66 @@ pub async fn lock(project_root: &Path, verbose: bool) -> miette::Result<()> {
             ui::elapsed(started.elapsed())
         ),
     );
+    if let Some(moved) = moved {
+        ui::note(&moved);
+    }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn covering(targets: &[&str]) -> Lockfile {
+        Lockfile {
+            targets: targets.iter().map(|name| (*name).to_string()).collect(),
+            package: Vec::new(),
+        }
+    }
+
+    fn names(of: &[&str]) -> Vec<String> {
+        of.iter().map(|name| (*name).to_string()).collect()
+    }
+
+    #[test]
+    fn a_target_added_since_the_last_lock_is_reported() {
+        let moved = targets_moved(Some(&covering(&["jvm"])), &names(&["jvm", "ios-arm64"]));
+
+        assert_eq!(
+            moved.as_deref(),
+            Some("covers jvm, ios-arm64 (was jvm)"),
+            "the dependency count is the same either way, so it is the only place this is said"
+        );
+    }
+
+    #[test]
+    fn a_target_dropped_since_the_last_lock_is_reported() {
+        let moved = targets_moved(Some(&covering(&["jvm", "android"])), &names(&["jvm"]));
+
+        assert_eq!(moved.as_deref(), Some("covers jvm (was jvm, android)"));
+    }
+
+    #[test]
+    fn the_same_target_list_is_not_news() {
+        assert_eq!(
+            targets_moved(Some(&covering(&["jvm"])), &names(&["jvm"])),
+            None,
+            "a line on every run would stop carrying information"
+        );
+    }
+
+    #[test]
+    fn a_first_lock_has_nothing_to_compare_against() {
+        assert_eq!(targets_moved(None, &names(&["jvm"])), None, "there is no previous file");
+    }
+
+    #[test]
+    fn a_file_written_before_the_field_existed_records_nothing_rather_than_none() {
+        assert_eq!(
+            targets_moved(Some(&covering(&[])), &names(&["jvm"])),
+            None,
+            "an empty list is what an older Kargo wrote, so reporting it as a change would name              every target on the first lock after an upgrade"
+        );
+    }
 }
