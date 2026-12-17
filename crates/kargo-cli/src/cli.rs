@@ -79,7 +79,7 @@ pub enum Command {
 
     /// Build the project
     Build {
-        /// Build target (e.g., jvm, ios-arm64, js)
+        /// Build one target instead of every target the project declares
         #[arg(short, long)]
         target: Option<String>,
         /// Build profile

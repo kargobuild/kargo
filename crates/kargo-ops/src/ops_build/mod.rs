@@ -12,8 +12,10 @@ mod ap_cache;
 mod backend;
 mod buildconfig;
 mod compile;
+mod fanout;
 mod package;
 pub(crate) mod progress;
+mod schedule;
 mod units;
 
 use std::path::{Path, PathBuf};
@@ -29,6 +31,7 @@ use kargo_util::ui;
 
 use crate::ops_setup;
 
+pub use fanout::{build_all, Built, Skip};
 pub use units::detect_compiler_plugins;
 pub(crate) use units::{assemble_flat_unit, progress_message};
 

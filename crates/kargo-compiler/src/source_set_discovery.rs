@@ -21,7 +21,7 @@ use crate::source_set_hierarchy::SourceSetHierarchy;
 use crate::source_set_override;
 
 /// Collected source sets for a project, split into main and test groups.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct DiscoveredSources {
     /// The source sets that compile into the main output.
     pub main_sources: Vec<SourceSet>,

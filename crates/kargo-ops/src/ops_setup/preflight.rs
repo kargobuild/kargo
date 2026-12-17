@@ -19,6 +19,7 @@ use kargo_util::ui;
 use super::load_config;
 
 /// Result of a successful preflight check.
+#[derive(Clone)]
 pub struct PreflightResult {
     /// The Kotlin compiler the build will run.
     pub toolchain: ToolchainPaths,

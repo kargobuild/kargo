@@ -43,7 +43,7 @@ Last reviewed against the source tree at version **0.2.0**.
 
 | Feature | Status | Notes |
 |---|---|---|
-| [`kargo build`](guide/building.md) | 🟢 | One target per invocation. |
+| [`kargo build`](guide/building.md) | 🟢 | Covers every declared target; `--target` narrows it to one. |
 | [`kargo run`](reference/commands.md#kargo-run) | 🟢 | JVM targets. |
 | [`kargo check`](reference/commands.md#kargo-check) | 🟢 | |
 | [`kargo clean`](reference/commands.md#kargo-clean) | 🟢 | |
@@ -61,7 +61,7 @@ Last reviewed against the source tree at version **0.2.0**.
 | [JS target](reference/targets.md#javascript) | 🟡 | Compiler backend exists; not reachable from a multi-target build yet. |
 | [Native targets](reference/targets.md#native) | 🟡 | Compiler backend exists; not reachable from a multi-target build yet. |
 | [WebAssembly targets](reference/targets.md#webassembly) | ⚪ | |
-| [Multi-target builds](guide/multiplatform.md) | 🟡 | Targets build one at a time via `--target`; no single-pass KMP build. |
+| [Multi-target builds](guide/multiplatform.md) | 🟡 | One command covers every declared target, but only JVM and Android compile, so the rest are skipped. |
 | [Source-set hierarchy inference](reference/source-sets.md) | 🟢 | Intermediate sets are inferred from the target list, a build compiles the chain for its own target, and resources merge along it. |
 | [Explicit `[source-sets.*]`](reference/source-sets.md#explicit-overrides) | 🟢 | Declared directories, parents and target groupings replace what the conventions infer. |
 | [`expect`/`actual`](guide/multiplatform.md#expect-and-actual) | 🔴 | `kargo build` fails on them. `kargo check` accepts them, so a project can type-check and still not build. Until this works, share code without `expect`/`actual` — an interface in common code with a per-platform implementation does the same job. |

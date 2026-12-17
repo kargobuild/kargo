@@ -70,12 +70,12 @@ pub(super) fn test_runtime_jars(session: &Session<'_>, compiles_against: &[PathB
 /// or if they depend on each other in a cycle.
 pub(super) fn plan(session: &Session<'_>, sets: Vec<Files>) -> miette::Result<unit_graph::Plan> {
     let build = session.build;
-    unit_graph::UnitGraph::of(assemble_units(session, sets)?, |set| {
+    unit_graph::UnitGraph::of(assemble_units(session, sets)?, |unit| {
         build
             .discovered
-            .test_ancestors_of(set, build.target)
+            .test_ancestors_of(&unit.name, build.target)
             .iter()
-            .map(|ancestor| ancestor.name.clone())
+            .map(|ancestor| unit_graph::key_of(unit.target, &ancestor.name))
             .collect()
     })
     .plan()

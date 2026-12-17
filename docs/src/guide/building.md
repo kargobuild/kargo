@@ -219,13 +219,13 @@ Read it as a triage tool:
 Today, one target per invocation:
 
 ```bash
-kargo build --target jvm
-kargo build --target ios-arm64
+kargo build                 # every target the project declares
+kargo build --target jvm    # just this one
 ```
 
-> **Status:** 🟡 A single-pass multi-target build — one command that compiles
-> `commonMain` once and fans out to every configured target — is the next phase of
-> work. See [Kotlin Multiplatform](multiplatform.md).
+> **Status:** 🟡 One command covers every declared target, and names the ones it
+> leaves out. Only JVM and Android compile today, so other targets are skipped
+> rather than built. See [Kotlin Multiplatform](multiplatform.md).
 
 ## Reproducible builds
 

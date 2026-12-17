@@ -112,7 +112,7 @@ pub async fn test(project_dir: &Path, target: Option<&str>, filter: Option<&str>
     let plan = compile::plan(&session, sets)?;
     let files: usize = plan.units().iter().map(|unit| unit.sources.len()).sum();
     ui::status("Compiling", &format!("{files} test source file(s)"));
-    kargo_compiler::job_queue::run(&plan, session.config.build.jobs as usize, |unit| {
+    kargo_compiler::job_queue::run(&plan, session.config.build.jobs as usize, |_, unit| {
         compile::compile_if_stale(&session, unit)
     })?;
     let units = plan.into_units();
