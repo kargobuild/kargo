@@ -101,15 +101,17 @@ pub fn java_target_for(manifest: &Manifest, target: KotlinTarget) -> String {
 }
 
 // The highest release any target asks for, since one JDK compiles them all and
-// a JDK that can emit 21 can emit 17.
+// a JDK that can emit 21 can emit 17. Each target's effective release, not only
+// the declared ones: a target that declares nothing still compiles at the
+// default, and a JDK 17 would emit classes it cannot then run.
 fn required_release(manifest: &Manifest) -> String {
     manifest
         .targets
-        .values()
-        .filter_map(|target| target.java_target.as_deref())
+        .keys()
+        .filter_map(|name| KotlinTarget::parse(name))
+        .map(|target| java_target_for(manifest, target))
         .max_by_key(|release| release.parse::<u32>().unwrap_or(0))
-        .unwrap_or(PROJECT_DEFAULT)
-        .to_string()
+        .unwrap_or_else(|| PROJECT_DEFAULT.to_string())
 }
 
 // Asked of the targets being built rather than of every target declared, and by
@@ -391,6 +393,23 @@ java-target = \"21\"
             required_release(&split),
             "21",
             "one JDK compiles every target, and the one that can emit 21 can emit 17"
+        );
+    }
+
+    #[test]
+    fn a_target_that_declares_no_release_still_counts_at_the_default() {
+        let partial = manifest(
+            "[targets.android]
+java-target = \"17\"
+
+[targets.jvm]
+",
+        );
+
+        assert_eq!(
+            required_release(&partial),
+            "21",
+            "the JVM target compiles at the default, so a JDK 17 would emit classes it cannot              then run"
         );
     }
 
