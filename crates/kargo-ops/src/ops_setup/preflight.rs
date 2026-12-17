@@ -27,7 +27,12 @@ pub struct PreflightResult {
     pub toolchain: ToolchainPaths,
     /// The JDK it will run on, which satisfies `java_target`.
     pub jdk: sdk::JdkInfo,
-    /// The release the bytecode targets, from `java-target` or the default.
+    /// The highest release any target asks for, which is what the JDK has to
+    /// satisfy.
+    ///
+    /// Not what any target's bytecode is emitted at: that is per target, and
+    /// a unit compiled at this instead would emit an Android target's release
+    /// into a JVM target's classes. [`java_target_for`] answers for one target.
     pub java_target: String,
     /// Present only when a target needs it.
     pub android_sdk: Option<sdk::AndroidSdkInfo>,

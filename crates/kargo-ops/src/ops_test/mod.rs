@@ -221,6 +221,7 @@ mod tests {
                     .expect("the fixture parses");
 
             BuildResult {
+                java_target: "21".to_string(),
                 target: KotlinTarget::Jvm,
                 profile_name: "dev".to_string(),
                 main_units: vec![main_unit(&build_dir.join("classes").join("main"))],

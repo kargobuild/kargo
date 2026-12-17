@@ -115,7 +115,7 @@ fn assemble_units(session: &Session<'_>, sets: Vec<Files>) -> miette::Result<Vec
             resource_dirs: set.resources,
             classpath: test_runtime_jars(session, &compiles_against),
             output_dir: session.test_classes_dir.join(&set.set),
-            java_target: build.preflight.java_target.clone(),
+            java_target: build.java_target.clone(),
             compiler_args: args,
             is_test: true,
             generated_sources: vec![],

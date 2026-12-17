@@ -369,6 +369,7 @@ mod tests {
         let discovered = kargo_compiler::source_set_discovery::discover(root, &manifest);
 
         BuildResult {
+            java_target: "21".to_string(),
             target: KotlinTarget::Jvm,
             profile_name: "dev".to_string(),
             build_dir: root.join("build"),

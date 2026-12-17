@@ -60,6 +60,9 @@ pub struct BuildResult {
     pub target: KotlinTarget,
     /// The profile that was built.
     pub profile_name: String,
+    /// The release this target's classes were emitted at, which its test units
+    /// have to match.
+    pub java_target: String,
     /// Root of this target and profile's build output.
     pub build_dir: PathBuf,
     /// The units that were compiled, in compile order. Each owns the
@@ -268,6 +271,7 @@ pub async fn build(project_dir: &Path, opts: &BuildOptions) -> miette::Result<Bu
 fn result_of(ctx: crate::BuildContext, main_units: Vec<CompilationUnit>, output_jar: Option<PathBuf>) -> BuildResult {
     BuildResult {
         target: ctx.target,
+        java_target: ctx.java_target,
         profile_name: ctx.profile_name,
         build_dir: ctx.build_dir,
         main_units,

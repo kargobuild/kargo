@@ -306,7 +306,7 @@ fn compile_generated_java(phase: Phase<'_>, unit: &CompilationUnit) -> miette::R
             java_source_dir: &kapt_sources,
             classes_dir: &unit.output_dir,
             classpath: &unit.classpath,
-            java_target: &ctx.preflight.java_target,
+            java_target: &unit.java_target,
         })?;
     }
 
