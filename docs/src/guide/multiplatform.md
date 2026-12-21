@@ -1,6 +1,6 @@
 # Kotlin Multiplatform
 
-> **Status:** 🟡 Partial — targets are declared in the manifest, and JVM, Android, JS, and Native compiler backends exist. Source sets are discovered, inferred into a hierarchy, and overridable from the manifest. Today each target builds separately via `--target`; a single-pass multi-target build and `expect`/`actual` validation are in progress. See [Implementation Status](../status.md).
+> **Status:** 🟡 Partial — targets are declared in the manifest, and JVM, Android, JS, and Native compiler backends exist. Source sets are discovered, inferred into a hierarchy, and overridable from the manifest. `kargo build` covers every declared target in one pass, skipping those it cannot build; `expect`/`actual` validation is in progress. See [Implementation Status](../status.md).
 
 Multiplatform in Kargo is a list of targets in the manifest. There is no plugin to
 apply and no `kotlin { }` block to configure.
@@ -146,13 +146,14 @@ where artifacts publish it, which is how a single coordinate such as
 ## Building
 
 ```bash
-kargo build --target jvm
-kargo build --target ios-arm64
+kargo build                      # every target the project declares
+kargo build --target jvm         # just this one
 kargo test  --target jvm
 ```
 
-> **Status:** 🟡 One target per invocation today. A single command that compiles
-> `commonMain` once and fans out to every target is the current phase of work.
+> **Status:** 🟡 `kargo build` covers every declared target in one pass, and names
+> the ones it leaves out. Only JVM and Android compile today, so a project with
+> other targets sees them skipped rather than built.
 
 Native targets need a matching host: Apple targets require macOS with Xcode; no
 host cross-compiles to iOS.

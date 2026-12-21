@@ -249,7 +249,7 @@ fn stop_each(dirs: &[PathBuf], ask: impl Fn(&Path) -> Result<String, String>) ->
 // run directory, so this is about having a `java` and the client jar at all.
 async fn daemon_tools() -> Option<(PathBuf, PathBuf)> {
     let cwd = std::env::current_dir().ok()?;
-    if let Ok(preflight) = crate::ops_setup::preflight(&cwd).await {
+    if let Ok(preflight) = crate::ops_setup::preflight(&cwd, &[]).await {
         return Some((preflight.toolchain.home, preflight.jdk.home));
     }
 

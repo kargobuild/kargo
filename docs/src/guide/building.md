@@ -1,6 +1,6 @@
 # Building and Running
 
-> **Status:** 🟢 Implemented for one target per invocation, with incremental compilation and the local build cache. 🟡 `--flavor`, `--variant`, and `--all-variants` are accepted but currently ignored. See [Implementation Status](../status.md).
+> **Status:** 🟢 Implemented, with incremental compilation and the local build cache. 🟡 `--flavor`, `--variant`, and `--all-variants` are accepted but currently ignored. See [Implementation Status](../status.md).
 
 ## The four commands
 
@@ -216,16 +216,16 @@ Read it as a triage tool:
 
 ## Building for several targets
 
-Today, one target per invocation:
+One command covers every target the project declares; `--target` narrows it to one:
 
 ```bash
-kargo build --target jvm
-kargo build --target ios-arm64
+kargo build                 # every target the project declares
+kargo build --target jvm    # just this one
 ```
 
-> **Status:** 🟡 A single-pass multi-target build — one command that compiles
-> `commonMain` once and fans out to every configured target — is the next phase of
-> work. See [Kotlin Multiplatform](multiplatform.md).
+> **Status:** 🟡 One command covers every declared target, and names the ones it
+> leaves out. Only JVM and Android compile today, so other targets are skipped
+> rather than built. See [Kotlin Multiplatform](multiplatform.md).
 
 ## Reproducible builds
 

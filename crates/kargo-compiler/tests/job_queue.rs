@@ -27,13 +27,18 @@ fn fails(unit: &CompilationUnit) -> miette::Result<()> {
     .into())
 }
 
+/// Every unit here is a JVM unit, which is what names it in a graph.
+fn named(set: &str) -> String {
+    kargo_compiler::unit_graph::key_of(kargo_core::target::KotlinTarget::Jvm, set)
+}
+
 fn plan_of(names: &[&str], edges: &[(&str, &str)]) -> Plan {
     let mut graph = UnitGraph::new();
     for name in names {
         graph.add_unit(unit(name, PathBuf::from("/out").join(name)));
     }
     for (dependency, dependent) in edges {
-        graph.add_dependency(dependency, dependent);
+        graph.add_dependency(&named(dependency), &named(dependent));
     }
     graph.plan().expect("the graph is acyclic")
 }
@@ -54,7 +59,7 @@ fn wait_for(counter: &AtomicUsize, wanted: usize) {
 fn an_empty_plan_runs_nothing() {
     let plan = UnitGraph::new().plan().expect("nothing cannot be cyclic");
 
-    let produced = job_queue::run(&plan, 4, |_| Ok(())).expect("there was nothing to fail");
+    let produced = job_queue::run(&plan, 4, |_, _| Ok(())).expect("there was nothing to fail");
 
     assert!(
         produced.is_empty(),
@@ -67,7 +72,7 @@ fn every_unit_runs_exactly_once() {
     let plan = plan_of(&["commonMain", "jvmMain", "jsMain"], &[("commonMain", "jvmMain")]);
     let ran = Mutex::new(Vec::new());
 
-    let produced = job_queue::run(&plan, 4, |unit| {
+    let produced = job_queue::run(&plan, 4, |_, unit| {
         if let Ok(mut ran) = ran.lock() {
             ran.push(unit.name.clone());
         }
@@ -90,7 +95,7 @@ fn results_come_back_in_the_plans_order_whatever_order_they_ran_in() {
     let plan = plan_of(&["first", "second", "third"], &[]);
     let finished = AtomicUsize::new(0);
 
-    let produced = job_queue::run(&plan, 3, |unit| {
+    let produced = job_queue::run(&plan, 3, |_, unit| {
         // `first` cannot return until `third` has, so the completion order is
         // the reverse of the plan's.
         if unit.name == "first" {
@@ -117,7 +122,7 @@ fn units_that_nothing_orders_compile_at_the_same_time() {
     let live = AtomicUsize::new(0);
     let peak = AtomicUsize::new(0);
 
-    job_queue::run(&plan, 3, |_| {
+    job_queue::run(&plan, 3, |_, _| {
         let now = live.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
         // Published last, so a unit that is counted as started has already
@@ -146,7 +151,7 @@ fn no_more_than_jobs_units_compile_at_once() {
     let live = AtomicUsize::new(0);
     let peak = AtomicUsize::new(0);
 
-    job_queue::run(&plan, 2, |_| {
+    job_queue::run(&plan, 2, |_, _| {
         let now = live.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
         // Published last, so a unit that is counted as started has already
@@ -185,7 +190,7 @@ fn a_dependency_finishes_before_its_dependent_starts() {
     );
     let log = Mutex::new(Vec::new());
 
-    job_queue::run(&plan, 4, |unit| {
+    job_queue::run(&plan, 4, |_, unit| {
         if let Ok(mut log) = log.lock() {
             log.push(format!("start {}", unit.name));
         }
@@ -219,7 +224,7 @@ fn a_failed_unit_stops_the_units_behind_it() {
     );
     let ran = Mutex::new(Vec::new());
 
-    let err = job_queue::run(&plan, 4, |unit| {
+    let err = job_queue::run(&plan, 4, |_, unit| {
         if let Ok(mut ran) = ran.lock() {
             ran.push(unit.name.clone());
         }
@@ -244,7 +249,7 @@ fn a_failure_stops_independent_units_that_had_not_started() {
     let plan = plan_of(&["first", "second"], &[]);
     let ran = Mutex::new(Vec::new());
 
-    let err = job_queue::run(&plan, 1, |unit| {
+    let err = job_queue::run(&plan, 1, |_, unit| {
         if let Ok(mut ran) = ran.lock() {
             ran.push(unit.name.clone());
         }
@@ -283,7 +288,7 @@ fn a_unit_that_panics_does_not_leave_the_queue_waiting() {
             // `child` waits for `root`, so the second worker has nothing to
             // take once `aside` is done and goes to sleep on the condvar.
             let plan = plan_of(&["root", "child", "aside"], &[("root", "child")]);
-            job_queue::run(&plan, 2, |unit| match unit.name.as_str() {
+            job_queue::run(&plan, 2, |_, unit| match unit.name.as_str() {
                 "root" => panic!("the fingerprint could not be taken"),
                 _ => Ok(()),
             })
@@ -307,7 +312,7 @@ fn a_job_count_of_zero_still_compiles() {
     let plan = plan_of(&["main"], &[]);
     let ran = AtomicUsize::new(0);
 
-    job_queue::run(&plan, 0, |_| {
+    job_queue::run(&plan, 0, |_, _| {
         ran.fetch_add(1, Ordering::SeqCst);
         Ok(())
     })

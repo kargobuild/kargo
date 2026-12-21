@@ -1,15 +1,34 @@
-//! Kargo CLI binary.
-//!
-//! This is the entry point for the `kargo` command-line tool. It parses
-//! arguments with `clap`, applies the invocation's output settings, initializes
-//! logging via `tracing`, and dispatches to the appropriate command handler.
+//! Kargo CLI binary: parse the invocation, settle output and logging, dispatch.
 
 mod cli;
 mod commands;
 mod signals;
 
-#[tokio::main]
-async fn main() {
+/// Windows hands the main thread 1 MiB; resolution recurses with graph depth.
+const STACK: usize = 16 * 1024 * 1024;
+
+fn main() {
+    let worker = std::thread::Builder::new()
+        .name("kargo".to_string())
+        .stack_size(STACK)
+        .spawn(run)
+        .expect("the worker thread can be spawned");
+
+    if let Err(panic) = worker.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+fn run() {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(STACK)
+        .build()
+        .expect("the async runtime can be built")
+        .block_on(start());
+}
+
+async fn start() {
     // Parsed before logging is set up because `--color` governs both.
     let args = cli::parse();
 
@@ -17,8 +36,7 @@ async fn main() {
     install_error_handler();
 
     tracing_subscriber::fmt()
-        // Logs are diagnostics, so they belong on stderr with the rest of the
-        // status output; stdout carries only pipeable command output.
+        // Diagnostics belong on stderr; stdout carries only pipeable output.
         .with_writer(std::io::stderr)
         .with_ansi(console::colors_enabled_stderr())
         .with_env_filter(
@@ -27,19 +45,16 @@ async fn main() {
         )
         .init();
 
-    // The error is reported here rather than by returning it from `main`, so
-    // that the exit status can say what kind of failure it was.
+    // Reported here rather than returned, so the exit status can say which.
     if let Err(report) = commands::dispatch(args).await {
-        // `Debug` is miette's rendering entry point: it prints the message,
-        // the diagnostic code, and the help line through the installed handler.
+        // `Debug` is miette's rendering entry point, handler and all.
         kargo_util::ui::diagnostic(format!("{report:?}").trim_end());
         std::process::exit(kargo_util::errors::status_of(&report));
     }
 }
 
-// miette decides colour and box-drawing for itself, so without this an error
-// stays coloured under `--color never` while every other line obeys the flag.
-// Must run after `kargo_util::ui::init`, which settles the colour question.
+// miette decides colour for itself, so an error would stay coloured under
+// `--color never`. Runs after `ui::init`, which settles the question.
 fn install_error_handler() {
     let color = console::colors_enabled_stderr();
     let unicode = console::Term::stderr().features().wants_emoji();

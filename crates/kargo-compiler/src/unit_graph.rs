@@ -21,6 +21,22 @@ use kargo_util::errors::KargoError;
 
 use crate::unit::CompilationUnit;
 
+/// What a unit is called in a graph: its target and its source set.
+///
+/// Not the source set alone, which a build covering several targets has one of
+/// per target -- `commonMain` is compiled once for each, to that target's own
+/// output, and a graph keyed by the set name would fold them into one node and
+/// wire every target's platform unit behind whichever arrived first.
+pub fn key(unit: &CompilationUnit) -> String {
+    key_of(unit.target, &unit.name)
+}
+
+/// [`key`] for a source set a caller knows by name and target, which is how an
+/// ancestor is named: it is a set above this one, not a unit the caller holds.
+pub fn key_of(target: kargo_core::target::KotlinTarget, set: &str) -> String {
+    format!("{}:{}", target.kebab_name(), set)
+}
+
 /// A build graph that orders compilation units.
 pub struct UnitGraph {
     graph: DiGraph<String, ()>,
@@ -35,6 +51,7 @@ pub struct UnitGraph {
 pub struct Plan {
     units: Vec<CompilationUnit>,
     after: Vec<Vec<usize>>,
+    added: Vec<usize>,
 }
 
 impl Plan {
@@ -46,6 +63,15 @@ impl Plan {
     /// The places in the plan of the units the one at `at` must wait for.
     pub fn after(&self, at: usize) -> &[usize] {
         self.after.get(at).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where the unit now at `at` was when it was added to the graph.
+    ///
+    /// Planning reorders the units, so a caller that paired each one with
+    /// something as it added them -- which build it belongs to, say -- reads
+    /// the pairing back through here rather than by looking the unit up again.
+    pub fn added_at(&self, at: usize) -> usize {
+        self.added.get(at).copied().unwrap_or(at)
     }
 
     /// How many units the plan holds.
@@ -75,19 +101,19 @@ impl UnitGraph {
     }
 
     /// A graph of `units`, with an edge to each unit from every unit
-    /// `ancestors_of` names for it.
+    /// `ancestors_of` names for it, as [`key`] spells them.
     ///
     /// The units go in first, so an edge is never declared before the unit it
     /// reaches: a source set's ancestors are not always assembled ahead of it.
-    pub fn of(units: Vec<CompilationUnit>, ancestors_of: impl Fn(&str) -> Vec<String>) -> Self {
-        let names: Vec<String> = units.iter().map(|unit| unit.name.clone()).collect();
+    pub fn of(units: Vec<CompilationUnit>, ancestors_of: impl Fn(&CompilationUnit) -> Vec<String>) -> Self {
+        let edges: Vec<(String, Vec<String>)> = units.iter().map(|unit| (key(unit), ancestors_of(unit))).collect();
         let mut graph = Self::new();
         for unit in units {
             graph.add_unit(unit);
         }
-        for name in &names {
-            for ancestor in ancestors_of(name) {
-                graph.add_dependency(&ancestor, name);
+        for (unit, ancestors) in &edges {
+            for ancestor in ancestors {
+                graph.add_dependency(ancestor, unit);
             }
         }
         graph
@@ -95,12 +121,13 @@ impl UnitGraph {
 
     /// Add a compilation unit to the graph.
     pub fn add_unit(&mut self, unit: CompilationUnit) {
-        let idx = self.graph.add_node(unit.name.clone());
-        self.indices.insert(unit.name.clone(), idx);
+        let idx = self.graph.add_node(key(&unit));
+        self.indices.insert(key(&unit), idx);
         self.units.push(unit);
     }
 
-    /// Declare that `dependent` compiles against `dependency`'s output.
+    /// Declare that `dependent` compiles against `dependency`'s output, both
+    /// named as [`key`] spells them.
     ///
     /// An edge naming a unit that was never added is dropped: a source set can
     /// sit above one that holds no sources, and that is no unit to wait for.
@@ -131,6 +158,7 @@ impl UnitGraph {
                 .filter_map(|&at| taken.get_mut(at).and_then(Option::take))
                 .collect(),
             after,
+            added: order,
         })
     }
 
@@ -171,8 +199,14 @@ impl UnitGraph {
             .into_iter()
             .find(|scc| scc.len() > 1 || scc.iter().any(|&node| self.graph.find_edge(node, node).is_some()))?;
 
-        let mut names: Vec<&str> = component.iter().map(|&node| self.graph[node].as_str()).collect();
+        // The source set, not the key: a `depends-on` cycle is the same cycle
+        // for every target, and the manifest names sets rather than units.
+        let mut names: Vec<&str> = component
+            .iter()
+            .filter_map(|&node| self.units.get(node.index()).map(|unit| unit.name.as_str()))
+            .collect();
         names.sort_unstable();
+        names.dedup();
         Some(names)
     }
 

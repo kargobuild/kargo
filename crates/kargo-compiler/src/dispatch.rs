@@ -61,6 +61,17 @@ pub struct Request {
     pub daemon: Option<crate::daemon::Daemon>,
 }
 
+/// Whether a backend that can compile `target` exists at all.
+///
+/// [`resolve`] answers for every target, but for the ones below it answers with
+/// a backend whose every call is `NotImplemented`. A caller planning a build
+/// over several targets needs to know that before it starts, so that a target
+/// nothing can compile is left out with a reason rather than failing partway
+/// through. Keep this in step with the arms of `resolve`.
+pub fn is_implemented(target: KotlinTarget) -> bool {
+    matches!(target, KotlinTarget::Jvm | KotlinTarget::Android)
+}
+
 /// The [`TargetCompiler`] backend for a given target.
 pub fn resolve(request: Request) -> Box<dyn TargetCompiler> {
     match request.target {

@@ -139,7 +139,7 @@ impl Shared {
             resource_dirs: vec![],
             classpath: vec![],
             output_dir,
-            java_target: ctx.preflight.java_target.clone(),
+            java_target: ctx.java_target.clone(),
             compiler_args: self.compiler_args.clone(),
             is_test: false,
             generated_sources: vec![],

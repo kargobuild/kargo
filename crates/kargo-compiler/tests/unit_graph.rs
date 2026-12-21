@@ -5,7 +5,7 @@ mod support;
 
 use std::path::PathBuf;
 
-use kargo_compiler::unit_graph::{Plan, UnitGraph};
+use kargo_compiler::unit_graph::{key_of, Plan, UnitGraph};
 use support::unit;
 
 /// The unit names in the order the plan put them in.
@@ -21,10 +21,15 @@ fn graph_of(names: &[&str]) -> UnitGraph {
     graph
 }
 
+/// Every unit here is a JVM unit, which is what names it in a graph.
+fn named(set: &str) -> String {
+    key_of(kargo_core::target::KotlinTarget::Jvm, set)
+}
+
 fn planned(names: &[&str], edges: &[(&str, &str)]) -> Plan {
     let mut graph = graph_of(names);
     for (dependency, dependent) in edges {
-        graph.add_dependency(dependency, dependent);
+        graph.add_dependency(&named(dependency), &named(dependent));
     }
     graph.plan().expect("the graph is acyclic")
 }
@@ -166,11 +171,84 @@ fn the_planned_units_carry_their_own_configuration() {
     );
 }
 
+/// A build covering two targets compiles `commonMain` for each of them, to
+/// that target's own output. One node per source set would fold the two into
+/// one and wire every platform unit behind whichever was added first, so a
+/// JVM unit would wait for an iOS compile it cannot read the output of.
+/// Planning reorders the units, so a caller that paired each one with something
+/// as it added them reads the pairing back by place rather than by looking the
+/// unit up again -- which for a build covering several targets is what decides
+/// the tree a unit is compiled into.
+#[test]
+fn a_planned_unit_remembers_where_it_was_added() {
+    let plan = planned(&["jvmMain", "commonMain"], &[("commonMain", "jvmMain")]);
+
+    assert_eq!(
+        order(&plan),
+        vec!["commonMain".to_string(), "jvmMain".to_string()],
+        "the edge reversed the order they were added in"
+    );
+    assert_eq!(plan.added_at(0), 1, "commonMain was added second");
+    assert_eq!(plan.added_at(1), 0, "and jvmMain first");
+}
+
+#[test]
+fn each_target_gets_its_own_common_unit_and_waits_only_for_that_one() {
+    let for_target = |target: kargo_core::target::KotlinTarget, set: &str| {
+        let mut built = unit(set, PathBuf::from("/out").join(target.kebab_name()).join(set));
+        built.target = target;
+        built
+    };
+    let jvm = kargo_core::target::KotlinTarget::Jvm;
+    let android = kargo_core::target::KotlinTarget::Android;
+
+    let mut graph = UnitGraph::new();
+    for (target, set) in [
+        (jvm, "commonMain"),
+        (jvm, "jvmMain"),
+        (android, "commonMain"),
+        (android, "androidMain"),
+    ] {
+        graph.add_unit(for_target(target, set));
+    }
+    graph.add_dependency(&key_of(jvm, "commonMain"), &key_of(jvm, "jvmMain"));
+    graph.add_dependency(&key_of(android, "commonMain"), &key_of(android, "androidMain"));
+
+    let plan = graph.plan().expect("two chains side by side are acyclic");
+
+    assert_eq!(plan.len(), 4, "neither target's commonMain stands in for the other's");
+    let waits_of = |set: &str, target: kargo_core::target::KotlinTarget| {
+        let at = plan
+            .units()
+            .iter()
+            .position(|unit| unit.name == set && unit.target == target)
+            .unwrap_or_else(|| panic!("{set} is in the plan for {target}"));
+        plan.after(at)
+            .iter()
+            .map(|&waited| {
+                let unit = &plan.units()[waited];
+                format!("{}:{}", unit.target.kebab_name(), unit.name)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        waits_of("jvmMain", jvm),
+        vec!["jvm:commonMain".to_string()],
+        "the JVM platform unit compiles against the JVM classes commonMain produced, and has          nothing to read from an Android compile"
+    );
+    assert_eq!(
+        waits_of("androidMain", android),
+        vec!["android:commonMain".to_string()],
+        "and the same the other way round, which is what lets the two chains run at once"
+    );
+}
+
 #[test]
 fn two_units_that_depend_on_each_other_are_named_rather_than_dropped() {
     let mut graph = graph_of(&["commonMain", "jvmMain"]);
-    graph.add_dependency("commonMain", "jvmMain");
-    graph.add_dependency("jvmMain", "commonMain");
+    graph.add_dependency(&named("commonMain"), &named("jvmMain"));
+    graph.add_dependency(&named("jvmMain"), &named("commonMain"));
 
     let err = graph.plan().expect_err("there is no order to compile the two in");
 
@@ -185,7 +263,7 @@ fn two_units_that_depend_on_each_other_are_named_rather_than_dropped() {
 #[test]
 fn a_unit_that_depends_on_itself_is_reported_too() {
     let mut graph = graph_of(&["main"]);
-    graph.add_dependency("main", "main");
+    graph.add_dependency(&named("main"), &named("main"));
 
     let err = graph.plan().expect_err("a unit cannot wait for itself");
 
@@ -198,8 +276,8 @@ fn a_unit_that_depends_on_itself_is_reported_too() {
 #[test]
 fn a_cycle_is_reported_even_when_other_units_could_have_been_compiled() {
     let mut graph = graph_of(&["standalone", "alphaMain", "betaMain"]);
-    graph.add_dependency("alphaMain", "betaMain");
-    graph.add_dependency("betaMain", "alphaMain");
+    graph.add_dependency(&named("alphaMain"), &named("betaMain"));
+    graph.add_dependency(&named("betaMain"), &named("alphaMain"));
 
     let err = graph
         .plan()
@@ -223,9 +301,9 @@ fn a_graph_assembled_from_ancestors_orders_the_chain() {
         .iter()
         .map(|name| unit(name, PathBuf::from("/out").join(name)))
         .collect();
-    let above = |set: &str| match set {
-        "jvmMain" => vec!["commonMain".to_string()],
-        "jvmApiMain" => vec!["commonMain".to_string(), "jvmMain".to_string()],
+    let above = |unit: &kargo_compiler::unit::CompilationUnit| match unit.name.as_str() {
+        "jvmMain" => vec![named("commonMain")],
+        "jvmApiMain" => vec![named("commonMain"), named("jvmMain")],
         _ => vec![],
     };
 

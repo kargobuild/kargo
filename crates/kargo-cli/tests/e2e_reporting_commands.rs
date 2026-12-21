@@ -668,28 +668,27 @@ fn an_unknown_target_name_is_rejected_and_lists_the_declared_ones() {
     );
 }
 
-/// `--target js` on a single-target JVM project fails at the *compile* step,
-/// not at target resolution. The single-target layout hands every target
-/// `src/main/kotlin`, so the build gets as far as dispatching to the JS
-/// compiler, which is a Phase 5 stub. Worth pinning: the intuitive guess is
-/// that an undeclared target is rejected up front, and the real failure points
-/// somewhere else entirely.
+/// `js` is a real Kotlin target that this project does not declare, which is a
+/// different mistake from a name that is not a target at all. It used to reach
+/// the JS compiler stub, because the single-target layout hands every target
+/// `src/main/kotlin` and nothing checked the manifest on the way past.
 #[test]
-fn building_for_a_target_with_no_compiler_yet_says_which_phase_it_waits_on() {
-    require_e2e!("building_for_a_target_with_no_compiler_yet_says_which_phase_it_waits_on");
+fn building_for_a_target_the_project_does_not_declare_is_refused_up_front() {
+    require_e2e!("building_for_a_target_the_project_does_not_declare_is_refused_up_front");
 
     let project = copy_sample("jvm-sample");
     let run = kargo_err(project.path(), &["build", "--target", "js"]);
 
     let out = run.combined();
     assert!(
-        out.contains("Compilation for target js is not implemented"),
-        "the message names the target it could not compile for:\n{out}"
+        out.contains("unknown target `js`"),
+        "the message names what was asked for:
+{out}"
     );
     assert!(
-        out.contains("Phase 5"),
-        "and where the support is tracked, so this reads as unfinished rather \
-         than broken:\n{out}"
+        out.contains("jvm"),
+        "and what the project does declare, which is where the fix is:
+{out}"
     );
     assert!(
         !variant_dir(project.path(), "js")
